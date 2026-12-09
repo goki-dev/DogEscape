@@ -1,0 +1,16 @@
+{
+  "name": "Dog Escape",
+  "short_name": "Dog Escape",
+  "description": "The gate was left open! Run, jump and stay ahead of the dog catcher.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#7cc8f5",
+  "theme_color": "#7cc8f5",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

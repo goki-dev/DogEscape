@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#7cc8f5" />
+    <meta name="description" content="The gate was left open! Run, jump and stay ahead of the dog catcher." />
+
+    <!-- Installable on iPad: Share → Add to Home Screen opens it full screen. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Dog Escape" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+    <title>Dog Escape</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- In-game HUD -->
+    <div id="hud" class="hidden">
+      <div class="stats">
+        <div id="meters">0 m</div>
+        <div id="bones" class="pill">🦴 0</div>
+      </div>
+      <div class="lead" aria-label="Head start on the dog catcher">
+        <span class="lead__label">Head start</span>
+        <div class="lead__bar"><div id="lead-fill"></div></div>
+      </div>
+      <button id="btn-pause" class="icon-btn" aria-label="Pause">
+        <svg viewBox="0 0 24 24" width="22" height="22"><rect x="5" y="4" width="5" height="16" rx="1.5" /><rect x="14" y="4" width="5" height="16" rx="1.5" /></svg>
+      </button>
+    </div>
+
+    <button id="btn-sound" class="icon-btn sound-btn" aria-label="Sound on or off">🔊</button>
+
+    <!-- Main menu -->
+    <section id="menu" class="screen">
+      <div class="panel">
+        <h1 class="logo">Dog Escape</h1>
+        <p class="tagline">The gate was left open. Run!</p>
+        <button id="btn-play" class="btn primary big">Play</button>
+        <p id="best-line" class="muted"></p>
+        <p class="muted hint">Tap to jump. Tap again in the air to double jump.<br />Don't let the dog catcher catch up!</p>
+        <p class="muted portrait-hint">Turn your iPad sideways for a bigger view.</p>
+      </div>
+    </section>
+
+    <!-- Pause -->
+    <section id="pause" class="screen hidden">
+      <div class="panel">
+        <h2>Paused</h2>
+        <button id="btn-resume" class="btn primary big">Resume</button>
+        <button id="btn-quit" class="btn ghost">Quit to menu</button>
+      </div>
+    </section>
+
+    <!-- Caught -->
+    <section id="over" class="screen hidden">
+      <div class="panel">
+        <h2>Caught!</h2>
+        <p id="over-score" class="big-number"></p>
+        <p id="over-detail" class="muted"></p>
+        <p id="over-best" class="best"></p>
+        <button id="btn-again" class="btn primary big">Run again</button>
+        <button id="btn-menu" class="btn ghost">Menu</button>
+      </div>
+    </section>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
