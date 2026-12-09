@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#7cc8f5" />
-    <meta name="description" content="The gate was left open! Run, jump and stay ahead of the dog catcher." />
+    <meta name="theme-color" content="#8fcf6b" />
+    <meta name="description" content="Sneak past the humans, hide in baskets, disguise yourself as a plant and get to the park!" />
 
     <!-- Installable on iPad: Share → Add to Home Screen opens it full screen. -->
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -22,17 +22,20 @@
 
     <!-- In-game HUD -->
     <div id="hud" class="hidden">
-      <div class="stats">
-        <div id="meters">0 m</div>
-        <div id="bones" class="pill">🦴 0</div>
+      <div class="level-name">
+        <span id="level-num">Level 1</span>
+        <span id="level-title"></span>
       </div>
-      <div class="lead" aria-label="Head start on the dog catcher">
-        <span class="lead__label">Head start</span>
-        <div class="lead__bar"><div id="lead-fill"></div></div>
+      <div class="hud-buttons">
+        <button id="btn-restart" class="icon-btn" aria-label="Restart level">
+          <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z" /></svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" aria-label="Pause">
+          <svg viewBox="0 0 24 24" width="22" height="22"><rect x="5" y="4" width="5" height="16" rx="1.5" /><rect x="14" y="4" width="5" height="16" rx="1.5" /></svg>
+        </button>
       </div>
-      <button id="btn-pause" class="icon-btn" aria-label="Pause">
-        <svg viewBox="0 0 24 24" width="22" height="22"><rect x="5" y="4" width="5" height="16" rx="1.5" /><rect x="14" y="4" width="5" height="16" rx="1.5" /></svg>
-      </button>
+      <p id="hint" class="hint-bar"></p>
+      <div id="busted" class="busted hidden">Busted!</div>
     </div>
 
     <button id="btn-sound" class="icon-btn sound-btn" aria-label="Sound on or off">🔊</button>
@@ -41,11 +44,19 @@
     <section id="menu" class="screen">
       <div class="panel">
         <h1 class="logo">Dog Escape</h1>
-        <p class="tagline">The gate was left open. Run!</p>
+        <p class="tagline">Sneak out of the house and get to the park!</p>
         <button id="btn-play" class="btn primary big">Play</button>
-        <p id="best-line" class="muted"></p>
-        <p class="muted hint">Tap to jump. Tap again in the air to double jump.<br />Don't let the dog catcher catch up!</p>
-        <p class="muted portrait-hint">Turn your iPad sideways for a bigger view.</p>
+        <button id="btn-levels" class="btn">Levels</button>
+        <p class="muted hint">Drag anywhere to move. Don't let anyone see you!</p>
+      </div>
+    </section>
+
+    <!-- Level select -->
+    <section id="levels" class="screen hidden">
+      <div class="panel">
+        <h2>Levels</h2>
+        <div id="level-grid" class="level-grid"></div>
+        <button id="btn-levels-back" class="btn ghost">Back</button>
       </div>
     </section>
 
@@ -54,19 +65,18 @@
       <div class="panel">
         <h2>Paused</h2>
         <button id="btn-resume" class="btn primary big">Resume</button>
+        <button id="btn-pause-levels" class="btn">Levels</button>
         <button id="btn-quit" class="btn ghost">Quit to menu</button>
       </div>
     </section>
 
-    <!-- Caught -->
-    <section id="over" class="screen hidden">
+    <!-- Level complete -->
+    <section id="won" class="screen hidden">
       <div class="panel">
-        <h2>Caught!</h2>
-        <p id="over-score" class="big-number"></p>
-        <p id="over-detail" class="muted"></p>
-        <p id="over-best" class="best"></p>
-        <button id="btn-again" class="btn primary big">Run again</button>
-        <button id="btn-menu" class="btn ghost">Menu</button>
+        <h2 id="won-title">Good dog!</h2>
+        <p id="won-detail" class="muted"></p>
+        <button id="btn-next" class="btn primary big">Next level</button>
+        <button id="btn-won-levels" class="btn ghost">Levels</button>
       </div>
     </section>
 

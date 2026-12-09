@@ -1,13 +1,12 @@
 {
   "name": "Dog Escape",
   "short_name": "Dog Escape",
-  "description": "The gate was left open! Run, jump and stay ahead of the dog catcher.",
+  "description": "Sneak past the humans, hide in baskets, disguise yourself as a plant and get to the park!",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
-  "orientation": "landscape",
-  "background_color": "#7cc8f5",
-  "theme_color": "#7cc8f5",
+  "background_color": "#8fcf6b",
+  "theme_color": "#8fcf6b",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

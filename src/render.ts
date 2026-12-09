@@ -1,541 +1,571 @@
-import { GROUND, WORLD_H, type Bone, type Game, type Obstacle } from './game';
+import type { Dog, Game, Level, Watcher } from './game';
 
-/*
- * Everything is drawn with canvas shapes, in world units. The caller sets the
- * transform so y = 0 is the top of the world and y = WORLD_H the bottom of
- * the screen; on tall screens the sky continues up to y = -topPad.
- */
+export interface View {
+  dpr: number;
+  width: number; // CSS pixels
+  height: number;
+  ox: number; // board origin, CSS pixels
+  oy: number;
+  tile: number; // CSS pixels per tile
+  stick: { x0: number; y0: number; x: number; y: number } | null;
+}
 
+const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
 
-/** Stable pseudo-random 0..1 for a tile index, so scenery never changes as it scrolls back. */
-function hash(i: number, salt: number): number {
-  const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
-  return x - Math.floor(x);
-}
+const C = {
+  grass: '#8fcf6b',
+  grassDark: '#7dbd5b',
+  floor: '#ecc995',
+  floorAlt: '#e5bf88',
+  plank: 'rgba(150, 95, 45, 0.18)',
+  wall: '#fbf3e4',
+  wallFace: '#dcc9a8',
+  wallEdge: '#8a6a4b',
+  ink: '#3b2414',
+};
 
-/** Rounded rectangle path (ctx.roundRect is missing on older iPads). */
-function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
+const SHIRTS = ['#e8557a', '#4f86ec', '#8d63d6', '#2fae86'];
+const HAIR = ['#4a2c1a', '#e3b04b', '#1f1f2b', '#b5522c'];
 
-function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, color: string, rot = 0): void {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, rot, 0, TAU);
-  ctx.fill();
-}
+export function render(ctx: CanvasRenderingContext2D, game: Game, v: View): void {
+  const { dpr } = v;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = C.grass;
+  ctx.fillRect(0, 0, v.width, v.height);
+  if (game.state === 'menu') return;
 
-export function render(ctx: CanvasRenderingContext2D, g: Game, viewW: number, topPad: number): void {
-  drawSky(ctx, viewW, topPad);
-  drawClouds(ctx, g.scroll * 0.08 + g.time * 6, viewW);
-  drawHills(ctx, g.scroll * 0.15, viewW, 330, '#b9e2a4', 0.003);
-  drawHills(ctx, g.scroll * 0.25, viewW, 365, '#97d17f', 0.005);
-  drawHouses(ctx, g.scroll * 0.5, viewW);
-  drawStreet(ctx, g.scroll, viewW);
+  const level = game.level;
+  ctx.setTransform(dpr * v.tile, 0, 0, dpr * v.tile, dpr * v.ox, dpr * v.oy);
 
-  const off = g.dogX - g.scroll; // world x → screen x
-  for (const o of g.obstacles) drawObstacle(ctx, o, o.x + off);
-  for (const b of g.boneList) drawBone(ctx, b, b.x + off, g.time);
-
-  const showCatcher = g.state !== 'menu' && g.shownLead < 0.98;
-  const catcherX = g.dogX - 70 - g.shownLead * 300;
-  if (showCatcher) drawCatcher(ctx, catcherX, g.catcherPhase, g.state === 'playing' || g.state === 'caught');
-
-  drawDog(ctx, g);
-
-  if (showCatcher) {
-    const drop = g.state === 'caught' || g.state === 'over' ? Math.min(1, g.caughtTime / 0.35) : 0;
-    drawNet(ctx, catcherX, g.catcherPhase, drop, g.dogX, g.dog.y);
+  drawFloor(ctx, level);
+  drawExits(ctx, level, game.time);
+  for (const w of game.watchers) drawCone(ctx, level, w, game.catcher === w);
+  drawFurniture(ctx, level, game);
+  drawDog(ctx, game.dog, game.time);
+  for (const w of game.watchers) drawWatcher(ctx, w);
+  drawWalls(ctx, level);
+  for (const w of game.watchers) drawBubble(ctx, w, game.catcher === w, game.time);
+  if (game.dog.hasPlant && !game.dog.hidden && game.dog.disguise > 0 && game.dog.disguise < 1) {
+    drawProgress(ctx, game.dog);
   }
 
-  for (const p of g.particles) {
-    const a = Math.max(0, p.life / p.max);
-    const x = p.x + off;
-    ctx.globalAlpha = p.kind === 'dust' ? a * 0.6 : a;
-    if (p.kind === 'text') {
-      ctx.font = `900 ${p.size}px ui-rounded, 'SF Pro Rounded', system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = '#3b2414';
-      ctx.strokeText(p.text ?? '', x, p.y);
-      ctx.fillStyle = p.color;
-      ctx.fillText(p.text ?? '', x, p.y);
-    } else {
-      const s = p.kind === 'dust' ? p.size * (1.6 - a * 0.6) : p.size;
-      ellipse(ctx, x, p.y, s, s, p.color);
+  if (game.state === 'caught') {
+    const a = Math.max(0, 0.28 * (1 - game.stateTime / 0.6));
+    ctx.fillStyle = `rgba(239, 75, 75, ${a})`;
+    ctx.fillRect(0, 0, level.cols, level.rows);
+  }
+
+  if (v.stick && game.state === 'playing') drawStick(ctx, v);
+}
+
+// --- Floor, walls, exit --------------------------------------------------------
+
+function drawFloor(ctx: CanvasRenderingContext2D, level: Level): void {
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      const t = level.at(c, r);
+      if (t === '#' || t === ' ' || t === 'E') continue;
+      ctx.fillStyle = (r + c) % 2 ? C.floor : C.floorAlt;
+      ctx.fillRect(c, r, 1.01, 1.01);
     }
   }
-  ctx.globalAlpha = 1;
+  // Planks.
+  ctx.strokeStyle = C.plank;
+  ctx.lineWidth = 0.03;
+  ctx.beginPath();
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      const t = level.at(c, r);
+      if (t === '#' || t === ' ' || t === 'E') continue;
+      ctx.moveTo(c, r + 0.5);
+      ctx.lineTo(c + 1, r + 0.5);
+      const off = (r * 0.37 + c * 0.5) % 1;
+      ctx.moveTo(c + off, r);
+      ctx.lineTo(c + off, r + 0.5);
+      ctx.moveTo(c + ((off + 0.5) % 1), r + 0.5);
+      ctx.lineTo(c + ((off + 0.5) % 1), r + 1);
+    }
+  }
+  ctx.stroke();
+
+  // Rugs.
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      if (level.at(c, r) !== 'r') continue;
+      ring(ctx, c + 0.5, r + 0.5, 0.62, '#f08a5d');
+      ring(ctx, c + 0.5, r + 0.5, 0.46, '#ffd27a');
+      ring(ctx, c + 0.5, r + 0.5, 0.28, '#f08a5d');
+    }
+  }
 }
 
-// --- Background --------------------------------------------------------------
-
-function drawSky(ctx: CanvasRenderingContext2D, w: number, topPad: number): void {
-  const sky = ctx.createLinearGradient(0, -topPad, 0, GROUND);
-  sky.addColorStop(0, '#5fb8f2');
-  sky.addColorStop(1, '#d4efff');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, -topPad, w, GROUND + topPad);
-
-  // Sun with a soft glow.
-  const sx = w - 140;
-  const glow = ctx.createRadialGradient(sx, 90, 20, sx, 90, 110);
-  glow.addColorStop(0, 'rgba(255, 244, 180, 0.9)');
-  glow.addColorStop(1, 'rgba(255, 244, 180, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(sx - 110, -20, 220, 220);
-  ellipse(ctx, sx, 90, 38, 38, '#fff1a8');
+function drawWalls(ctx: CanvasRenderingContext2D, level: Level): void {
+  const isWall = (c: number, r: number) => level.at(c, r) === '#';
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      if (!isWall(c, r)) continue;
+      ctx.fillStyle = C.wall;
+      ctx.fillRect(c - 0.005, r - 0.005, 1.01, 1.01);
+      // A darker face where the wall meets the floor below it.
+      const below = level.at(c, r + 1);
+      if (below !== '#' && below !== ' ') {
+        ctx.fillStyle = C.wallFace;
+        ctx.fillRect(c - 0.005, r + 0.72, 1.01, 0.28);
+      }
+    }
+  }
+  // Outline only the edges that face something else.
+  ctx.strokeStyle = C.wallEdge;
+  ctx.lineWidth = 0.06;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      if (!isWall(c, r)) continue;
+      if (!isWall(c, r - 1)) line(ctx, c, r, c + 1, r);
+      if (!isWall(c, r + 1)) line(ctx, c, r + 1, c + 1, r + 1);
+      if (!isWall(c - 1, r)) line(ctx, c, r, c, r + 1);
+      if (!isWall(c + 1, r)) line(ctx, c + 1, r, c + 1, r + 1);
+    }
+  }
+  ctx.stroke();
 }
 
-function drawClouds(ctx: CanvasRenderingContext2D, s: number, w: number): void {
-  const tile = 420;
-  for (let i = Math.floor(s / tile) - 1; i <= Math.floor((s + w) / tile) + 1; i++) {
-    if (hash(i, 1) > 0.7) continue;
-    const x = i * tile - s + hash(i, 2) * 200;
-    const y = 50 + hash(i, 3) * 130;
-    const k = 0.7 + hash(i, 4) * 0.6;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+function drawExits(ctx: CanvasRenderingContext2D, level: Level, time: number): void {
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      if (level.at(c, r) !== 'E') continue;
+      // Outward direction: towards the edge of the map.
+      let dx = 0;
+      let dy = 0;
+      if (r === 0) dy = -1;
+      else if (r === level.rows - 1) dy = 1;
+      else if (c === 0) dx = -1;
+      else dx = 1;
+
+      // Garden path.
+      ctx.fillStyle = '#d9c7a0';
+      ctx.fillRect(c + 0.15, r, 0.7, 1);
+      ctx.fillStyle = C.grassDark;
+      ctx.fillRect(c, r, 0.15, 1);
+      ctx.fillRect(c + 0.85, r, 0.15, 1);
+
+      // Open gate: two posts and a swung-open leaf.
+      ctx.fillStyle = '#7a4a2a';
+      ctx.fillRect(c - 0.08, r + 0.25, 0.22, 0.5);
+      ctx.fillRect(c + 0.86, r + 0.25, 0.22, 0.5);
+      ctx.strokeStyle = '#a8703f';
+      ctx.lineWidth = 0.09;
+      ctx.beginPath();
+      ctx.moveTo(c + 0.95, r + 0.5);
+      ctx.lineTo(c + 1.25, r + 0.5 + dy * 0.6 + dx * 0.1);
+      ctx.stroke();
+
+      // Bobbing arrow pointing out.
+      const bob = Math.sin(time * 5) * 0.1;
+      const ax = c + 0.5 + dx * (0.05 + bob);
+      const ay = r + 0.5 + dy * (0.05 + bob);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 0.05;
+      ctx.beginPath();
+      ctx.moveTo(0.28, 0);
+      ctx.lineTo(-0.08, -0.25);
+      ctx.lineTo(-0.08, 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+// --- Furniture -----------------------------------------------------------------
+
+function drawFurniture(ctx: CanvasRenderingContext2D, level: Level, game: Game): void {
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      const t = level.at(c, r);
+      if (t === 'B') bookshelf(ctx, c, r);
+      else if (t === 'C') sofa(ctx, c, r);
+      else if (t === 'T') table(ctx, c, r);
+      else if (t === 'P') pottedPlant(ctx, c + 0.5, r + 0.5, 1, 0);
+      else if (t === 'H') basket(ctx, c, r, game.dog.hidden && level.tileAt(game.dog.x, game.dog.y) === 'H' && Math.floor(game.dog.x) === c && Math.floor(game.dog.y) === r, game.time);
+      else if (t === 'p') pickup(ctx, c, r, game.time);
+    }
+  }
+}
+
+function bookshelf(ctx: CanvasRenderingContext2D, c: number, r: number): void {
+  roundRect(ctx, c + 0.06, r + 0.06, 0.88, 0.88, 0.08, '#8a5a34', C.ink);
+  const books = ['#e8557a', '#4f86ec', '#ffd166', '#2fae86', '#8d63d6'];
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = books[(i + c + r) % books.length];
+    ctx.fillRect(c + 0.16 + i * 0.14, r + 0.16, 0.11, 0.62);
+  }
+}
+
+function sofa(ctx: CanvasRenderingContext2D, c: number, r: number): void {
+  roundRect(ctx, c + 0.06, r + 0.1, 0.88, 0.8, 0.18, '#6c8cf0', C.ink);
+  roundRect(ctx, c + 0.18, r + 0.3, 0.64, 0.5, 0.12, '#88a4ff', null);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(c + 0.26, r + 0.36, 0.2, 0.2);
+}
+
+function table(ctx: CanvasRenderingContext2D, c: number, r: number): void {
+  ring(ctx, c + 0.5, r + 0.5, 0.42, '#b9824f', C.ink);
+  ring(ctx, c + 0.38, r + 0.42, 0.1, '#ffffff');
+  ring(ctx, c + 0.62, r + 0.58, 0.08, '#e8557a');
+}
+
+function pottedPlant(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, sway: number): void {
+  ring(ctx, x, y, 0.26 * s, '#d96b3b', C.ink);
+  ring(ctx, x, y, 0.19 * s, '#6b3d20');
+  const leaves = 6;
+  for (let i = 0; i < leaves; i++) {
+    const a = (i / leaves) * TAU + sway;
+    ctx.save();
+    ctx.translate(x + Math.cos(a) * 0.14 * s, y + Math.sin(a) * 0.14 * s);
+    ctx.rotate(a);
+    ctx.fillStyle = i % 2 ? '#3fa34d' : '#5cc35e';
+    ctx.strokeStyle = '#2a6e33';
+    ctx.lineWidth = 0.03;
     ctx.beginPath();
-    ctx.ellipse(x, y, 46 * k, 22 * k, 0, 0, TAU);
-    ctx.ellipse(x + 34 * k, y + 6 * k, 36 * k, 18 * k, 0, 0, TAU);
-    ctx.ellipse(x - 34 * k, y + 8 * k, 30 * k, 15 * k, 0, 0, TAU);
-    ctx.ellipse(x + 6 * k, y - 16 * k, 28 * k, 20 * k, 0, 0, TAU);
+    ctx.ellipse(0.06 * s, 0, 0.2 * s, 0.09 * s, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ring(ctx, x, y, 0.08 * s, '#7ad66f');
+}
+
+function basket(ctx: CanvasRenderingContext2D, c: number, r: number, occupied: boolean, time: number): void {
+  const x = c + 0.5;
+  const y = r + 0.5;
+  ctx.fillStyle = '#c98d4a';
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 0.05;
+  ctx.beginPath();
+  ctx.ellipse(x, y, 0.44, 0.4, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#7a4f25';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 0.32, 0.28, 0, 0, TAU);
+  ctx.fill();
+  // Weave.
+  ctx.strokeStyle = 'rgba(90, 55, 20, 0.55)';
+  ctx.lineWidth = 0.025;
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * TAU;
+    line1(ctx, x + Math.cos(a) * 0.33, y + Math.sin(a) * 0.29, x + Math.cos(a) * 0.43, y + Math.sin(a) * 0.39);
+  }
+  // A pile of laundry, with a dog peeking out of it when someone's inside.
+  ring(ctx, x - 0.08, y + 0.05, 0.17, '#9fd3f0');
+  ring(ctx, x + 0.1, y - 0.06, 0.15, '#f7a3b5');
+  if (occupied) {
+    const blink = Math.sin(time * 3) > 0.96;
+    ctx.fillStyle = C.ink;
+    if (blink) {
+      ctx.fillRect(x - 0.14, y - 0.02, 0.1, 0.03);
+      ctx.fillRect(x + 0.04, y - 0.02, 0.1, 0.03);
+    } else {
+      ring(ctx, x - 0.09, y, 0.05, C.ink);
+      ring(ctx, x + 0.09, y, 0.05, C.ink);
+      ring(ctx, x - 0.08, y - 0.015, 0.015, '#fff');
+      ring(ctx, x + 0.1, y - 0.015, 0.015, '#fff');
+    }
+    ctx.fillStyle = '#7a4724';
+    ctx.beginPath();
+    ctx.ellipse(x - 0.2, y - 0.14, 0.06, 0.1, -0.5, 0, TAU);
+    ctx.ellipse(x + 0.2, y - 0.14, 0.06, 0.1, 0.5, 0, TAU);
     ctx.fill();
   }
 }
 
-function drawHills(ctx: CanvasRenderingContext2D, s: number, w: number, base: number, color: string, f: number): void {
-  ctx.fillStyle = color;
+function pickup(ctx: CanvasRenderingContext2D, c: number, r: number, time: number): void {
+  const x = c + 0.5;
+  const y = r + 0.5 + Math.sin(time * 4) * 0.05;
+  // Glow so it reads as something to grab.
+  const pulse = 0.38 + Math.sin(time * 4) * 0.05;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
   ctx.beginPath();
-  ctx.moveTo(0, GROUND);
-  for (let x = 0; x <= w + 20; x += 20) {
-    const u = x + s;
-    ctx.lineTo(x, base + Math.sin(u * f) * 26 + Math.sin(u * f * 2.7 + 1) * 12);
+  ctx.arc(x, y, pulse, 0, TAU);
+  ctx.fill();
+  pottedPlant(ctx, x, y, 0.75, time * 0.8);
+  // Sparkles.
+  for (let i = 0; i < 3; i++) {
+    const a = time * 2 + (i * TAU) / 3;
+    star(ctx, x + Math.cos(a) * 0.42, y + Math.sin(a) * 0.42, 0.07);
   }
-  ctx.lineTo(w + 20, GROUND);
+}
+
+// --- Characters ------------------------------------------------------------------
+
+function drawCone(ctx: CanvasRenderingContext2D, level: Level, w: Watcher, caught: boolean): void {
+  const pts = w.cone(level);
+  const s = caught ? 1 : w.suspicion;
+  const r = 255;
+  const g = Math.round(236 - 160 * s);
+  const b = Math.round(140 - 60 * s);
+  ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${0.38 + 0.2 * s})`;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${r}, ${g - 40}, ${b - 60}, 0.6)`;
+  ctx.lineWidth = 0.03;
+  ctx.stroke();
+}
+
+function drawWatcher(ctx: CanvasRenderingContext2D, w: Watcher): void {
+  const shirt = SHIRTS[w.id % SHIRTS.length];
+  const hair = HAIR[w.id % HAIR.length];
+  ctx.save();
+  ctx.translate(w.x, w.y);
+  ctx.rotate(w.face * DEG);
+
+  // Shadow.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+  ctx.beginPath();
+  ctx.ellipse(0.03, 0.05, 0.3, 0.44, 0, 0, TAU);
+  ctx.fill();
+
+  // Arms swing while walking.
+  const swing = w.walking ? Math.sin(w.step) * 0.12 : 0;
+  ring(ctx, 0.02 + swing, -0.36, 0.1, '#f2c59b', C.ink);
+  ring(ctx, 0.02 - swing, 0.36, 0.1, '#f2c59b', C.ink);
+
+  // Shoulders.
+  ctx.fillStyle = shirt;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 0.05;
+  ctx.beginPath();
+  ctx.ellipse(-0.02, 0, 0.19, 0.37, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+
+  // Head: mostly hair from above, a bit of face at the front.
+  ring(ctx, 0.12, 0, 0.09, '#f2c59b', C.ink);
+  ring(ctx, -0.02, 0, 0.19, hair, C.ink);
+  ctx.restore();
+}
+
+function drawBubble(ctx: CanvasRenderingContext2D, w: Watcher, caught: boolean, time: number): void {
+  let text = '';
+  let fill = '#ffffff';
+  if (caught) {
+    text = '!';
+    fill = '#ef4b4b';
+  } else if (w.suspicion > 0) {
+    text = '?';
+    fill = '#ffd166';
+  } else if (w.puzzled) {
+    text = '…';
+  } else return;
+
+  const x = w.x;
+  const y = w.y - 0.78 + (caught ? Math.sin(time * 20) * 0.03 : 0);
+  ring(ctx, x, y, 0.3, fill, C.ink);
+  // Suspicion fills the bubble's outline.
+  if (!caught && w.suspicion > 0) {
+    ctx.strokeStyle = '#ef4b4b';
+    ctx.lineWidth = 0.07;
+    ctx.beginPath();
+    ctx.arc(x, y, 0.3, -Math.PI / 2, -Math.PI / 2 + TAU * w.suspicion);
+    ctx.stroke();
+  }
+  text1(ctx, text, x, y + 0.02, 0.4, caught ? '#fff' : C.ink);
+}
+
+function drawDog(ctx: CanvasRenderingContext2D, dog: Dog, time: number): void {
+  if (dog.hidden) return; // drawn as part of the basket
+
+  if (dog.isPlant) {
+    // Fully disguised: just a pot plant (with the odd suspicious wiggle).
+    const wiggle = Math.sin(time * 1.3) > 0.95 ? Math.sin(time * 40) * 0.08 : 0;
+    pottedPlant(ctx, dog.x, dog.y, 1.05, wiggle);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(dog.x, dog.y);
+  ctx.rotate(dog.face * DEG);
+
+  const brown = '#b0703f';
+  const dark = '#7a4724';
+  const light = '#dba06a';
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+  ctx.beginPath();
+  ctx.ellipse(0.02, 0.04, 0.42, 0.24, 0, 0, TAU);
+  ctx.fill();
+
+  // Paws.
+  const st = dog.moving ? Math.sin(dog.step) * 0.07 : 0;
+  ring(ctx, 0.14 + st, -0.16, 0.06, dark);
+  ring(ctx, 0.14 - st, 0.16, 0.06, dark);
+  ring(ctx, -0.22 - st, -0.16, 0.06, dark);
+  ring(ctx, -0.22 + st, 0.16, 0.06, dark);
+
+  // Tail.
+  ctx.strokeStyle = brown;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 0.08;
+  ctx.beginPath();
+  ctx.moveTo(-0.3, 0);
+  ctx.quadraticCurveTo(-0.45, Math.sin(dog.wag) * 0.08, -0.52, Math.sin(dog.wag) * 0.16);
+  ctx.stroke();
+
+  // Body.
+  ctx.fillStyle = brown;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 0.045;
+  ctx.beginPath();
+  ctx.ellipse(-0.06, 0, 0.29, 0.19, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ring(ctx, -0.12, 0.02, 0.09, light);
+
+  // Collar.
+  ctx.fillStyle = '#e63b3b';
+  ctx.fillRect(0.11, -0.13, 0.06, 0.26);
+
+  // Head.
+  ring(ctx, 0.27, 0, 0.16, brown, C.ink);
+  ctx.fillStyle = light;
+  ctx.beginPath();
+  ctx.ellipse(0.4, 0, 0.09, 0.08, 0, 0, TAU);
+  ctx.fill();
+  ring(ctx, 0.48, 0, 0.035, C.ink);
+
+  // Ears flop while running.
+  const flap = dog.moving ? Math.sin(dog.step * 0.5) * 0.25 : 0;
+  ctx.fillStyle = dark;
+  ctx.beginPath();
+  ctx.ellipse(0.2, -0.15, 0.1, 0.06, -0.6 + flap, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(0.2, 0.15, 0.1, 0.06, 0.6 - flap, 0, TAU);
+  ctx.fill();
+
+  // A leafy hat once it's carrying the plant disguise.
+  if (dog.hasPlant) {
+    ctx.fillStyle = '#5cc35e';
+    ctx.strokeStyle = '#2a6e33';
+    ctx.lineWidth = 0.025;
+    for (const a of [-0.7, 0, 0.7]) {
+      ctx.save();
+      ctx.translate(0.22, 0);
+      ctx.rotate(Math.PI + a);
+      ctx.beginPath();
+      ctx.ellipse(0.12, 0, 0.13, 0.05, 0, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+
+  // Leaves growing over the dog while it turns into a plant.
+  if (dog.disguise > 0) {
+    ctx.globalAlpha = dog.disguise;
+    pottedPlant(ctx, dog.x, dog.y, 0.5 + dog.disguise * 0.55, 0);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawProgress(ctx: CanvasRenderingContext2D, dog: Dog): void {
+  const x = dog.x;
+  const y = dog.y - 0.7;
+  ring(ctx, x, y, 0.2, '#ffffff', C.ink);
+  ctx.strokeStyle = '#3fa34d';
+  ctx.lineWidth = 0.08;
+  ctx.beginPath();
+  ctx.arc(x, y, 0.13, -Math.PI / 2, -Math.PI / 2 + TAU * dog.disguise);
+  ctx.stroke();
+}
+
+function drawStick(ctx: CanvasRenderingContext2D, v: View): void {
+  const s = v.stick!;
+  ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.strokeStyle = 'rgba(59, 36, 20, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(s.x0, s.y0, 46, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, 20, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+}
+
+// --- Helpers -------------------------------------------------------------------
+
+function ring(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, stroke: string | null = null): void {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 0.045;
+    ctx.stroke();
+  }
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string, stroke: string | null): void {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 0.045;
+    ctx.stroke();
+  }
+}
+
+function line(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+}
+
+function line1(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+  ctx.beginPath();
+  line(ctx, x1, y1, x2, y2);
+  ctx.stroke();
+}
+
+function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.fillStyle = '#fff6b0';
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    const d = i % 2 ? r * 0.35 : r;
+    ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+  }
   ctx.closePath();
   ctx.fill();
 }
 
-const WALLS = ['#f7d6a0', '#f4b3a6', '#a8d8f0', '#c9e4a6', '#e3c6f0', '#fff1b8'];
-const ROOFS = ['#c0504d', '#6b4f9e', '#3d6fb6', '#8a5a3b', '#2f7d6d'];
-
-function drawHouses(ctx: CanvasRenderingContext2D, s: number, w: number): void {
-  const tile = 250;
-  const base = 428;
-  for (let i = Math.floor(s / tile) - 1; i <= Math.floor((s + w) / tile) + 1; i++) {
-    const x0 = i * tile - s;
-    if (hash(i, 5) < 0.78) {
-      const hw = 150 + hash(i, 6) * 60;
-      const hh = 85 + hash(i, 7) * 45;
-      const x = x0 + (tile - hw) / 2;
-      const top = base - hh;
-      const wall = WALLS[Math.floor(hash(i, 8) * WALLS.length)];
-      const roof = ROOFS[Math.floor(hash(i, 9) * ROOFS.length)];
-
-      if (hash(i, 10) < 0.5) {
-        ctx.fillStyle = '#8c5a46';
-        ctx.fillRect(x + hw * 0.7, top - 52, 18, 40); // chimney
-      }
-      ctx.fillStyle = wall;
-      ctx.fillRect(x, top, hw, hh);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
-      ctx.fillRect(x, top, hw, 10);
-      // Roof
-      ctx.fillStyle = roof;
-      ctx.beginPath();
-      ctx.moveTo(x - 14, top + 4);
-      ctx.lineTo(x + hw / 2, top - 58);
-      ctx.lineTo(x + hw + 14, top + 4);
-      ctx.closePath();
-      ctx.fill();
-      // Door
-      const doorX = x + hw * (hash(i, 11) < 0.5 ? 0.2 : 0.62);
-      ctx.fillStyle = roof;
-      rr(ctx, doorX, base - 46, 28, 46, 6);
-      ctx.fill();
-      ellipse(ctx, doorX + 21, base - 22, 2.5, 2.5, '#ffd166');
-      // Windows
-      const winX = doorX < x + hw / 2 ? x + hw * 0.55 : x + hw * 0.14;
-      for (const wx of [winX, winX + 40]) {
-        if (wx + 30 > x + hw - 6) continue;
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(wx - 3, top + 24, 36, 34);
-        ctx.fillStyle = '#9fd6f5';
-        ctx.fillRect(wx, top + 27, 30, 28);
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(wx + 14, top + 27, 2, 28);
-        ctx.fillRect(wx, top + 40, 30, 2);
-      }
-    } else {
-      // Tree
-      const x = x0 + tile / 2;
-      ctx.fillStyle = '#8a5a3b';
-      rr(ctx, x - 8, base - 70, 16, 70, 5);
-      ctx.fill();
-      ctx.fillStyle = '#4fae5a';
-      ctx.beginPath();
-      ctx.ellipse(x, base - 100, 46, 40, 0, 0, TAU);
-      ctx.ellipse(x - 30, base - 76, 30, 26, 0, 0, TAU);
-      ctx.ellipse(x + 30, base - 78, 30, 26, 0, 0, TAU);
-      ctx.fill();
-    }
-  }
-}
-
-function drawStreet(ctx: CanvasRenderingContext2D, s: number, w: number): void {
-  // Lawn
-  ctx.fillStyle = '#7ccf5b';
-  ctx.fillRect(0, 426, w, 28);
-  ctx.fillStyle = '#69b94b';
-  ctx.fillRect(0, 446, w, 8);
-  // Sidewalk with slab seams
-  ctx.fillStyle = '#e8e1d3';
-  ctx.fillRect(0, 454, w, 48);
-  ctx.fillStyle = '#cfc5b3';
-  const seam = 90;
-  for (let x = -(s % seam); x < w; x += seam) ctx.fillRect(x, 454, 3, 48);
-  // Curb and road
-  ctx.fillStyle = '#b9b0a0';
-  ctx.fillRect(0, 502, w, 8);
-  ctx.fillStyle = '#5b5f6b';
-  ctx.fillRect(0, 510, w, WORLD_H - 510);
-  ctx.fillStyle = '#f4f1e6';
-  const dash = 140;
-  for (let x = -(s % dash); x < w; x += dash) ctx.fillRect(x, 524, 70, 5);
-}
-
-// --- Obstacles and pickups ---------------------------------------------------
-
-function drawObstacle(ctx: CanvasRenderingContext2D, o: Obstacle, x: number): void {
-  const G = GROUND;
-  const { w, h } = o;
-  // Contact shadow
-  ellipse(ctx, x + w / 2, G, w * 0.6, 5, 'rgba(0, 0, 0, 0.15)');
-
-  switch (o.kind) {
-    case 'cone': {
-      ctx.fillStyle = '#e8641c';
-      rr(ctx, x, G - 7, w, 7, 2);
-      ctx.fill();
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(x + 6, G - 6);
-      ctx.lineTo(x + w / 2 - 3, G - h);
-      ctx.lineTo(x + w / 2 + 3, G - h);
-      ctx.lineTo(x + w - 6, G - 6);
-      ctx.closePath();
-      ctx.fillStyle = '#ff7a2f';
-      ctx.fill();
-      ctx.clip();
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(x, G - h * 0.62, w, 7);
-      ctx.fillRect(x, G - h * 0.35, w, 7);
-      ctx.restore();
-      break;
-    }
-    case 'hydrant': {
-      ctx.fillStyle = '#b8262b';
-      rr(ctx, x + 2, G - 9, w - 4, 9, 2);
-      ctx.fill();
-      ctx.fillStyle = '#e23b3b';
-      rr(ctx, x + 6, G - h + 14, w - 12, h - 22, 3);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(x + w / 2, G - h + 15, w / 2 - 6, Math.PI, 0);
-      ctx.fill();
-      ctx.fillStyle = '#b8262b';
-      ctx.fillRect(x + w / 2 - 3, G - h, 6, 5);
-      rr(ctx, x, G - h + 22, w, 9, 3); // side nozzles
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.fillRect(x + 9, G - h + 16, 4, h - 28);
-      break;
-    }
-    case 'bin': {
-      ctx.fillStyle = '#4f9d69';
-      ctx.beginPath();
-      ctx.moveTo(x + 4, G - h + 10);
-      ctx.lineTo(x + w - 4, G - h + 10);
-      ctx.lineTo(x + w - 8, G);
-      ctx.lineTo(x + 8, G);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#3f8257';
-      for (let i = 1; i < 4; i++) ctx.fillRect(x + (w * i) / 4 - 1.5, G - h + 16, 3, h - 22);
-      rr(ctx, x, G - h + 2, w, 10, 4);
-      ctx.fill();
-      rr(ctx, x + w / 2 - 8, G - h - 3, 16, 6, 3);
-      ctx.fill();
-      break;
-    }
-    case 'fence': {
-      const n = 5;
-      const pw = 14;
-      const gap = (w - n * pw) / (n - 1);
-      ctx.fillStyle = '#d9d2c5';
-      ctx.fillRect(x, G - h + 20, w, 9);
-      ctx.fillRect(x, G - 22, w, 9);
-      for (let i = 0; i < n; i++) {
-        const px = x + i * (pw + gap);
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(px, G);
-        ctx.lineTo(px, G - h + 10);
-        ctx.lineTo(px + pw / 2, G - h);
-        ctx.lineTo(px + pw, G - h + 10);
-        ctx.lineTo(px + pw, G);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#e4ddd0';
-        ctx.fillRect(px + pw - 3, G - h + 10, 3, h - 10);
-      }
-      break;
-    }
-  }
-}
-
-function drawBone(ctx: CanvasRenderingContext2D, b: Bone, x: number, t: number): void {
-  const y = b.y + Math.sin(t * 4 + b.phase) * 4;
+/** Text at a size in tiles (scaled, so it stays crisp in every browser). */
+function text1(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string): void {
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(Math.sin(t * 2 + b.phase) * 0.25);
-  ctx.fillStyle = '#c9b48a';
-  drawBoneShape(ctx, 1.5);
-  ctx.fillStyle = '#fffaf0';
-  drawBoneShape(ctx, 0);
+  ctx.scale(size / 40, size / 40);
+  ctx.fillStyle = color;
+  ctx.font = '900 40px ui-rounded, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 0, 0);
   ctx.restore();
-}
-
-function drawBoneShape(ctx: CanvasRenderingContext2D, grow: number): void {
-  ctx.beginPath();
-  ctx.rect(-14 - grow, -4.5 - grow, 28 + grow * 2, 9 + grow * 2);
-  for (const sx of [-14, 14]) {
-    for (const sy of [-5, 5]) {
-      ctx.moveTo(sx + 6.5 + grow, sy);
-      ctx.arc(sx, sy, 6.5 + grow, 0, TAU);
-    }
-  }
-  ctx.fill();
-}
-
-// --- The dog -----------------------------------------------------------------
-
-const FUR = '#d9954f';
-const FUR_DARK = '#a8692f';
-const CREAM = '#f6dcb2';
-const NOSE = '#2b1d14';
-
-function drawDog(ctx: CanvasRenderingContext2D, g: Game): void {
-  const d = g.dog;
-  const caught = g.state === 'caught' || g.state === 'over';
-  const running = d.grounded && g.speed > 0 && !caught;
-
-  ctx.save();
-  ctx.translate(g.dogX, d.y);
-  ellipse(ctx, 0, GROUND - d.y, 34, 6, 'rgba(0, 0, 0, 0.15)'); // shadow stays on the ground
-  if (d.invulnerable > 0 && Math.floor(d.invulnerable * 12) % 2 === 0) ctx.globalAlpha = 0.45;
-
-  const sq = d.squash;
-  ctx.scale(1 + sq * 0.12, 1 - sq * 0.12);
-  if (!d.grounded) ctx.rotate(Math.max(-0.25, Math.min(0.3, d.vy / 2600)));
-  const bob = running ? -Math.abs(Math.sin(d.phase)) * 4 : 0;
-  ctx.translate(0, bob);
-
-  const p = d.phase;
-  const legAngle = (front: boolean, offset: number): number => {
-    if (!d.grounded) return front ? -1.0 : 1.0;
-    if (!running) return 0;
-    return Math.sin(p + offset) * 0.8;
-  };
-  const leg = (hx: number, angle: number, color: string): void => {
-    ctx.save();
-    ctx.translate(hx, -30);
-    ctx.rotate(angle);
-    ctx.fillStyle = color;
-    rr(ctx, -4.5, -4, 9, 30, 4.5);
-    ctx.fill();
-    ellipse(ctx, 1.5, 26, 6, 4, color);
-    ctx.restore();
-  };
-
-  // Far legs (darker), behind the body
-  leg(20, legAngle(true, 0.7), FUR_DARK);
-  leg(-20, legAngle(false, Math.PI + 0.7), FUR_DARK);
-
-  // Tail, wagging
-  ctx.save();
-  ctx.translate(-30, -40);
-  ctx.rotate(-0.5 + Math.sin(g.time * 18) * 0.35);
-  ctx.strokeStyle = FUR;
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(-14, -6, -18, -22);
-  ctx.stroke();
-  ctx.restore();
-
-  // Body
-  ellipse(ctx, 0, -36, 34, 17, FUR);
-  ellipse(ctx, 4, -27, 22, 8, CREAM);
-  ellipse(ctx, -10, -44, 11, 7, FUR_DARK, -0.2);
-
-  // Near legs
-  leg(22, legAngle(true, 0), FUR);
-  leg(-18, legAngle(false, Math.PI), FUR);
-
-  // Collar and tag
-  ctx.save();
-  ctx.translate(26, -46);
-  ctx.rotate(-0.5);
-  ctx.fillStyle = '#e63946';
-  rr(ctx, -5, -12, 9, 26, 4);
-  ctx.fill();
-  ctx.restore();
-  ellipse(ctx, 30, -34, 4, 4, '#ffd166');
-
-  // Head
-  ctx.save();
-  ctx.translate(38, -56);
-  ctx.rotate(running ? Math.sin(p * 2) * 0.05 : 0);
-  ellipse(ctx, -9, -6, 7, 12, FUR_DARK, 0.4); // far ear
-  ellipse(ctx, 0, 0, 17, 16, FUR);
-  if (running) ellipse(ctx, 15, 14, 5, 7, '#ff7a8a'); // tongue out
-  ellipse(ctx, 15, 6, 13, 9, CREAM);
-  ellipse(ctx, 27, 3, 5, 4, NOSE);
-  if (g.state === 'caught' || g.state === 'over' || d.invulnerable > 0.8) {
-    // Squeezed-shut eyes
-    ctx.strokeStyle = NOSE;
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(3, -7);
-    ctx.lineTo(9, -4);
-    ctx.lineTo(3, -1);
-    ctx.stroke();
-  } else {
-    ellipse(ctx, 6, -5, 3.6, 3.6, NOSE);
-    ellipse(ctx, 7.2, -6.4, 1.2, 1.2, '#fff');
-  }
-  // Near ear: flops up in the air
-  ctx.save();
-  ctx.translate(-6, -12);
-  ctx.rotate(0.3 + (d.grounded ? Math.sin(p * 2) * 0.15 : -0.9));
-  ellipse(ctx, -3, 10, 7, 14, FUR_DARK);
-  ctx.restore();
-  ctx.restore();
-
-  ctx.restore();
-}
-
-// --- The dog catcher ---------------------------------------------------------
-
-const UNIFORM = '#3a7d44';
-const UNIFORM_DARK = '#24502c';
-const SKIN = '#f1c27d';
-
-function drawCatcher(ctx: CanvasRenderingContext2D, x: number, phase: number, moving: boolean): void {
-  const G = GROUND;
-  const swing = moving ? Math.sin(phase) * 0.6 : 0;
-  const bob = moving ? -Math.abs(Math.sin(phase)) * 4 : 0;
-  ctx.save();
-  ctx.translate(x, G + bob);
-  ellipse(ctx, 0, -bob, 26, 5, 'rgba(0, 0, 0, 0.15)');
-
-  const limb = (px: number, py: number, angle: number, len: number, width: number, color: string, end: string): void => {
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(angle);
-    ctx.fillStyle = color;
-    rr(ctx, -width / 2, -width / 2, width, len + width / 2, width / 2);
-    ctx.fill();
-    ellipse(ctx, 3, len, width * 0.75, width * 0.5, end);
-    ctx.restore();
-  };
-
-  limb(0, -48, -swing, 44, 12, '#2f3e46', '#1d2529'); // back leg
-  limb(-4, -84, swing * 0.8, 30, 10, UNIFORM_DARK, SKIN); // back arm
-  rr(ctx, -15, -94, 30, 50, 10); // body
-  ctx.fillStyle = UNIFORM;
-  ctx.fill();
-  ctx.fillStyle = '#1d2529';
-  ctx.fillRect(-15, -52, 30, 5); // belt
-  ctx.fillStyle = '#ffd166';
-  ctx.fillRect(4, -84, 7, 7); // badge
-  limb(0, -48, swing, 44, 12, '#3a4a52', '#1d2529'); // front leg
-
-  // Head and cap
-  ellipse(ctx, 2, -106, 13, 13, SKIN);
-  ctx.fillStyle = UNIFORM_DARK;
-  ctx.beginPath();
-  ctx.arc(2, -108, 13.5, Math.PI, 0);
-  ctx.fill();
-  rr(ctx, 6, -110, 16, 5, 2.5); // brim
-  ctx.fill();
-  ellipse(ctx, 9, -103, 2, 2, NOSE);
-  ctx.restore();
-}
-
-/** The catcher's net, drawn after the dog so it can land over it. */
-function drawNet(ctx: CanvasRenderingContext2D, x: number, phase: number, drop: number, dogX: number, dogY: number): void {
-  const G = GROUND;
-  const hand = { x: x + 26, y: G - 76 };
-  const idle = { x: x + 70, y: G - 128 + Math.sin(phase * 0.5) * 6 };
-  const target = { x: dogX + 6, y: dogY - 40 };
-  const e = drop * drop * (3 - 2 * drop);
-  const hx = idle.x + (target.x - idle.x) * e;
-  const hy = idle.y + (target.y - idle.y) * e;
-  const rx = 22 + 14 * e;
-  const ry = 26 + 10 * e;
-
-  // Front arm reaching for the pole
-  ctx.strokeStyle = UNIFORM;
-  ctx.lineWidth = 10;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x + 4, G - 86);
-  ctx.lineTo(hand.x, hand.y);
-  ctx.stroke();
-  ellipse(ctx, hand.x, hand.y, 6, 6, SKIN);
-
-  // Pole
-  ctx.strokeStyle = '#7a5230';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(hand.x - 14, hand.y + 8);
-  ctx.lineTo(hx - rx * 0.7, hy + ry * 0.7);
-  ctx.stroke();
-
-  // Hoop with mesh
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(hx, hy, rx, ry, -0.5, 0, TAU);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.fill();
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let i = -60; i <= 60; i += 10) {
-    ctx.moveTo(hx + i - 60, hy - 60);
-    ctx.lineTo(hx + i + 60, hy + 60);
-    ctx.moveTo(hx + i + 60, hy - 60);
-    ctx.lineTo(hx + i - 60, hy + 60);
-  }
-  ctx.stroke();
-  ctx.restore();
-  ctx.strokeStyle = '#555b66';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.ellipse(hx, hy, rx, ry, -0.5, 0, TAU);
-  ctx.stroke();
 }

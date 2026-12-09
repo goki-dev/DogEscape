@@ -20,7 +20,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #7cc8f5;
+  background: #8fcf6b;
   color: var(--ink);
   font-family: ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Nunito', system-ui, 'Segoe UI', sans-serif;
   user-select: none;
@@ -140,77 +140,110 @@ button {
   pointer-events: auto;
 }
 
-.stats {
+.level-name {
   position: absolute;
   top: calc(12px + var(--safe-top));
   left: calc(14px + var(--safe-left));
+  right: calc(200px + var(--safe-right));
   display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-#meters {
-  font-size: 34px;
-  font-weight: 900;
-  color: #fff;
-  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.3);
-  font-variant-numeric: tabular-nums;
-}
-
-.pill {
-  padding: 4px 12px;
-  border: 3px solid var(--ink);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  font-size: 20px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.lead {
-  position: absolute;
-  top: calc(18px + var(--safe-top));
-  left: 50%;
-  width: min(240px, 34vw);
-  transform: translateX(-50%);
-  text-align: center;
-}
-
-.lead__label {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  flex-direction: column;
   color: #fff;
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.3);
+  line-height: 1.1;
 }
 
-.lead__bar {
-  height: 14px;
+#level-num {
+  font-size: 28px;
+  font-weight: 900;
+}
+
+#level-title {
+  font-size: 16px;
+  font-weight: 800;
+  opacity: 0.95;
+  white-space: nowrap;
   overflow: hidden;
-  border: 3px solid var(--ink);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.85);
+  text-overflow: ellipsis;
 }
 
-#lead-fill {
-  height: 100%;
-  width: 50%;
-  border-radius: 999px;
-  background: #4cc46a;
-  transition: background-color 0.3s;
-}
-
-#lead-fill.danger {
-  background: #ef4b4b;
-}
-
-#btn-pause {
+.hud-buttons {
   position: absolute;
   top: calc(12px + var(--safe-top));
   right: calc(76px + var(--safe-right));
+  display: flex;
+  gap: 12px;
+}
+
+.hint-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + var(--safe-bottom));
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 8px 16px;
+  transform: translateX(-50%);
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  font-size: 17px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.busted {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-6deg);
+  font-size: clamp(48px, 12vw, 96px);
+  font-weight: 900;
+  color: #ef4b4b;
+  -webkit-text-stroke: 3px var(--ink);
+  text-shadow: 0 6px 0 var(--ink);
+  animation: busted 0.35s ease-out;
+}
+
+@keyframes busted {
+  from {
+    transform: translate(-50%, -50%) rotate(-6deg) scale(2);
+    opacity: 0;
+  }
+}
+
+/* --- Level select -------------------------------------------------------- */
+
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 16px 0 4px;
+}
+
+.level-btn {
+  aspect-ratio: 1;
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 28px;
+  font-weight: 900;
+  text-shadow: 0 2px 0 var(--accent-dark);
+  box-shadow: 0 4px 0 var(--ink);
+}
+
+.level-btn:active {
+  transform: translateY(4px);
+  box-shadow: none;
+}
+
+.level-btn:disabled {
+  background: #e6dccb;
+  color: rgba(59, 36, 20, 0.35);
+  text-shadow: none;
+  box-shadow: 0 4px 0 rgba(59, 36, 20, 0.35);
+  border-color: rgba(59, 36, 20, 0.35);
+  cursor: default;
 }
 
 /* --- Screens ------------------------------------------------------------- */
@@ -223,7 +256,7 @@ button {
   place-items: center;
   padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom))
     calc(16px + var(--safe-left));
-  background: rgba(40, 70, 110, 0.25);
+  background: rgba(40, 70, 30, 0.3);
   overflow-y: auto;
 }
 
@@ -278,37 +311,9 @@ h2 {
   margin-top: 16px;
 }
 
-.portrait-hint {
-  display: none;
-  font-weight: 700;
-}
-
-@media (orientation: portrait) {
-  .portrait-hint {
-    display: block;
-  }
-}
-
-.big-number {
-  margin: 4px 0 0;
-  font-size: 60px;
-  font-weight: 900;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-
-.best {
-  margin: 10px 0 4px;
-  font-size: 18px;
-  font-weight: 800;
-}
-
-.best.new {
-  color: var(--accent-dark);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .panel {
+  .panel,
+  .busted {
     animation: none;
   }
 }

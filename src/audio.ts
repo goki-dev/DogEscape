@@ -30,26 +30,39 @@ export class Sound {
     if (this.ctx?.state === 'running') void this.ctx.suspend();
   }
 
-  jump(): void {
-    this.tone(360, 720, 0.14, 'square', 0.1);
+  /** A watcher starts to notice the dog. */
+  notice(): void {
+    this.tone(700, 1000, 0.12, 'triangle', 0.16);
   }
 
-  doubleJump(): void {
-    this.tone(540, 1080, 0.12, 'square', 0.09);
+  /** Into a basket. */
+  hide(): void {
+    this.tone(320, 180, 0.12, 'triangle', 0.18);
   }
 
-  bone(): void {
-    this.tone(880, 880, 0.07, 'triangle', 0.22);
-    this.tone(1320, 1320, 0.14, 'triangle', 0.22, 0.07);
+  /** Picked up the plant disguise. */
+  pickup(): void {
+    this.tone(660, 660, 0.07, 'triangle', 0.2);
+    this.tone(990, 990, 0.14, 'triangle', 0.2, 0.07);
   }
 
-  bump(): void {
-    this.tone(180, 50, 0.28, 'sawtooth', 0.22);
+  /** Finished turning into a plant. */
+  plant(): void {
+    this.tone(500, 900, 0.1, 'sine', 0.18);
+    this.tone(700, 1200, 0.12, 'sine', 0.14, 0.08);
   }
 
-  bark(): void {
-    this.tone(560, 280, 0.09, 'sawtooth', 0.14);
-    this.tone(600, 300, 0.1, 'sawtooth', 0.14, 0.13);
+  win(): void {
+    this.tone(523, 523, 0.1, 'triangle', 0.22);
+    this.tone(659, 659, 0.1, 'triangle', 0.22, 0.1);
+    this.tone(784, 784, 0.1, 'triangle', 0.22, 0.2);
+    this.tone(1047, 1047, 0.3, 'triangle', 0.22, 0.3);
+    this.bark(0.55);
+  }
+
+  bark(delay = 0): void {
+    this.tone(560, 280, 0.09, 'sawtooth', 0.14, delay);
+    this.tone(600, 300, 0.1, 'sawtooth', 0.14, delay + 0.13);
   }
 
   caught(): void {

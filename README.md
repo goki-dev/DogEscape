@@ -1,22 +1,34 @@
 # Dog Escape
 
-The gate was left open! Run through town, jump over everything and stay ahead of the dog catcher.
-
-A browser game made for **Safari on iPad** (it also works on desktop and phones).
+Sneak out of the house and get to the park! A top-down stealth puzzle game for the browser,
+made for **Safari on iPad** (it also works on desktop and phones).
 Plain TypeScript and a 2D canvas, built with Vite.
 
-## Controls
+## How to play
 
-- **Tap** anywhere to jump. Tap again in the air to double jump.
-- Keyboard: **Space** / **↑** to jump, **P** / **Esc** to pause.
+- **Drag anywhere** to move (a joystick appears under your finger). Keyboard: arrow keys or WASD.
+- Reach the **garden gate** to finish the level.
+- Stay out of the yellow **view cones**. If someone sees you for a moment, you're caught and the level restarts.
+- **Baskets**: walk in and nobody can see you.
+- **Plant disguise**: pick up the little plant, then stand still to turn into a pot plant.
+  Watchers ignore you even when you're right in front of them, until you move.
+- **R** restarts the level, **P** / **Esc** pauses.
 
-Hitting something lets the catcher get closer. Run cleanly to pull away again. Bones are worth 10 points each.
+## Levels
+
+Levels live in [src/levels.ts](src/levels.ts): a tile map plus a list of watchers. The legend is at the top of that file.
+Watchers can stand still, look around, spin, or walk back and forth along a path.
+
+`npm run check` proves every level can be beaten. It searches through space and time against the
+real watcher code, and says which levels need the plant disguise.
 
 ## Develop
 
 ```sh
 npm install
-npm run dev
+npm run dev     # add ?level=3 to the URL to jump straight to a level
+npm run check   # every level can be beaten
+npm run build
 ```
 
 `npm run dev` also prints a network address, so you can open the game on an iPad on the same Wi-Fi.
@@ -24,8 +36,6 @@ npm run dev
 ## Deploy
 
 Pushing to `main` builds the game and publishes it with GitHub Pages (see `.github/workflows/deploy.yml`).
-In the repository settings, set **Pages → Source** to **GitHub Actions**.
-
 On iPad, **Share → Add to Home Screen** installs it to play full screen.
 
 ## Icons

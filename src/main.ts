@@ -1,11 +1,12 @@
 import './style.css';
 import { Sound } from './audio';
-import { Game, MIN_VIEW_W, WORLD_H } from './game';
-import { render } from './render';
+import { Game } from './game';
+import { LEVELS } from './levels';
+import { render, type View } from './render';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-// --- Saved settings (localStorage can throw in Safari private mode) ----------
+// --- Saved progress (localStorage can throw in Safari private mode) -----------
 function load(key: string): string | null {
   try {
     return localStorage.getItem(`dog-escape:${key}`);
@@ -26,31 +27,64 @@ const canvas = $<HTMLCanvasElement>('game');
 const ctx = canvas.getContext('2d')!;
 const sound = new Sound();
 sound.muted = load('muted') === '1';
-let best = Number(load('best')) || 0;
+/** Highest level the player may pick (0-based). */
+let unlocked = Math.min(LEVELS.length - 1, Number(load('unlocked')) || 0);
 
-const game = new Game(sound, showOver);
+const game = new Game(sound, { won: onWon, caught: onCaught, restarted: onRestarted });
 if (import.meta.env.DEV) Object.assign(window, { game }); // for console debugging
 
 // --- Screens -----------------------------------------------------------------
-type Screen = 'menu' | 'pause' | 'over';
-const screens: Record<Screen, HTMLElement> = { menu: $('menu'), pause: $('pause'), over: $('over') };
+type Screen = 'menu' | 'levels' | 'pause' | 'won';
+const screens: Record<Screen, HTMLElement> = { menu: $('menu'), levels: $('levels'), pause: $('pause'), won: $('won') };
 const hud = $('hud');
+let levelsReturn: Screen = 'menu';
 
 function show(name: Screen | null): void {
   for (const [key, el] of Object.entries(screens)) el.classList.toggle('hidden', key !== name);
-  hud.classList.toggle('hidden', name === 'menu' || name === 'over');
-  // A focused button would also "click" when Space is pressed to jump.
+  hud.classList.toggle('hidden', name === 'menu' || name === 'levels');
   (document.activeElement as HTMLElement | null)?.blur();
+  stopStick();
 }
 
-function updateBestLine(): void {
-  $('best-line').textContent = best > 0 ? `Best: ${best}` : '';
-}
-
-function startRun(): void {
+function play(index: number): void {
   sound.unlock();
-  game.start();
+  game.load(index);
   show(null);
+}
+
+function onRestarted(): void {
+  const def = LEVELS[game.levelIndex];
+  $('level-num').textContent = `Level ${game.levelIndex + 1}`;
+  $('level-title').textContent = def.name;
+  const hint = $('hint');
+  hint.textContent = def.hint ?? '';
+  hint.classList.toggle('hidden', !def.hint);
+  $('busted').classList.add('hidden');
+}
+
+function onCaught(): void {
+  const el = $('busted');
+  el.classList.remove('hidden');
+  // Restart the pop animation.
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  stopStick();
+}
+
+function onWon(): void {
+  const last = game.levelIndex === LEVELS.length - 1;
+  if (game.levelIndex + 1 > unlocked && !last) {
+    unlocked = game.levelIndex + 1;
+    save('unlocked', String(unlocked));
+  }
+  $('won-title').textContent = last ? 'You made it to the park!' : 'Good dog!';
+  $('won-detail').textContent = last ? 'Every level done. What a sneaky pup.' : `Level ${game.levelIndex + 1} done.`;
+  $('btn-next').textContent = last ? 'Play again' : 'Next level';
+  stopStick();
+  setTimeout(() => {
+    if (game.state === 'won') show('won');
+  }, 700);
 }
 
 function pause(): void {
@@ -67,31 +101,39 @@ function resume(): void {
 
 function toMenu(): void {
   game.toMenu();
-  updateBestLine();
   show('menu');
 }
 
-function showOver(): void {
-  const score = game.score;
-  const isBest = score > best;
-  if (isBest) {
-    best = score;
-    save('best', String(best));
-  }
-  $('over-score').textContent = String(score);
-  $('over-detail').textContent = `${game.meters} m run · ${game.bones} 🦴`;
-  const bestEl = $('over-best');
-  bestEl.textContent = isBest ? 'New best!' : `Best: ${best}`;
-  bestEl.classList.toggle('new', isBest);
-  show('over');
+function openLevels(from: Screen): void {
+  levelsReturn = from;
+  const grid = $('level-grid');
+  grid.replaceChildren();
+  LEVELS.forEach((def, i) => {
+    const b = document.createElement('button');
+    b.className = 'level-btn';
+    b.textContent = String(i + 1);
+    b.title = def.name;
+    b.disabled = i > unlocked;
+    if (i <= unlocked) b.addEventListener('click', () => play(i));
+    else b.setAttribute('aria-label', `Level ${i + 1} (locked)`);
+    grid.appendChild(b);
+  });
+  show('levels');
 }
 
-$('btn-play').addEventListener('click', startRun);
-$('btn-again').addEventListener('click', startRun);
-$('btn-menu').addEventListener('click', toMenu);
+$('btn-play').addEventListener('click', () => play(unlocked));
+$('btn-levels').addEventListener('click', () => openLevels('menu'));
+$('btn-levels-back').addEventListener('click', () => show(levelsReturn));
 $('btn-pause').addEventListener('click', pause);
+$('btn-restart').addEventListener('click', () => {
+  sound.unlock();
+  if (game.state === 'playing' || game.state === 'caught') game.restart();
+});
 $('btn-resume').addEventListener('click', resume);
+$('btn-pause-levels').addEventListener('click', () => openLevels('pause'));
 $('btn-quit').addEventListener('click', toMenu);
+$('btn-next').addEventListener('click', () => play(game.levelIndex === LEVELS.length - 1 ? 0 : game.levelIndex + 1));
+$('btn-won-levels').addEventListener('click', () => openLevels('won'));
 
 const soundBtn = $('btn-sound');
 const paintSound = () => (soundBtn.textContent = sound.muted ? '🔇' : '🔊');
@@ -102,33 +144,115 @@ soundBtn.addEventListener('click', () => {
   paintSound();
 });
 paintSound();
-updateBestLine();
 
-// --- Input -------------------------------------------------------------------
+// --- Input: drag anywhere for a floating joystick, or arrow keys / WASD ---------
+const STICK_RADIUS = 46; // CSS pixels for full speed
+let stick: View['stick'] = null;
+let stickId: number | null = null;
+
+function stopStick(): void {
+  stick = null;
+  stickId = null;
+  updateMove();
+}
+
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button > 0) return;
+  if (e.button > 0 || game.state !== 'playing') return;
   sound.unlock();
-  game.press();
+  stickId = e.pointerId;
+  stick = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+  canvas.setPointerCapture(e.pointerId);
+  updateMove();
 });
 
-window.addEventListener('keydown', (e) => {
-  if (e.repeat) return;
-  const jumpKey = e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW';
-  if (jumpKey || e.code === 'Enter') e.preventDefault();
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickId || !stick) return;
+  let dx = e.clientX - stick.x0;
+  let dy = e.clientY - stick.y0;
+  const d = Math.hypot(dx, dy);
+  if (d > STICK_RADIUS) {
+    // Drag the base along so reversing direction feels instant.
+    const over = d - STICK_RADIUS;
+    stick.x0 += (dx / d) * over;
+    stick.y0 += (dy / d) * over;
+    dx = e.clientX - stick.x0;
+    dy = e.clientY - stick.y0;
+  }
+  stick.x = e.clientX;
+  stick.y = e.clientY;
+  updateMove();
+});
 
+const endStick = (e: PointerEvent) => {
+  if (e.pointerId === stickId) stopStick();
+};
+canvas.addEventListener('pointerup', endStick);
+canvas.addEventListener('pointercancel', endStick);
+
+const keys = new Set<string>();
+const MOVE_KEYS: Record<string, [number, number]> = {
+  ArrowUp: [0, -1],
+  KeyW: [0, -1],
+  ArrowDown: [0, 1],
+  KeyS: [0, 1],
+  ArrowLeft: [-1, 0],
+  KeyA: [-1, 0],
+  ArrowRight: [1, 0],
+  KeyD: [1, 0],
+};
+
+function updateMove(): void {
+  let x = 0;
+  let y = 0;
+  for (const k of keys) {
+    const m = MOVE_KEYS[k];
+    if (m) {
+      x += m[0];
+      y += m[1];
+    }
+  }
+  if (stick) {
+    const dx = stick.x - stick.x0;
+    const dy = stick.y - stick.y0;
+    const d = Math.hypot(dx, dy);
+    if (d > 8) {
+      // Past a small dead zone, ramp quickly to full speed.
+      const s = Math.min(1, 0.35 + (d / STICK_RADIUS) * 0.65);
+      x += (dx / d) * s;
+      y += (dy / d) * s;
+    }
+  }
+  game.setMove(x, y);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (MOVE_KEYS[e.code]) {
+    e.preventDefault();
+    keys.add(e.code);
+    sound.unlock();
+    updateMove();
+    return;
+  }
+  if (e.repeat) return;
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (game.state === 'playing') pause();
     else if (game.state === 'paused') resume();
-    return;
+  } else if (e.code === 'KeyR' && (game.state === 'playing' || game.state === 'caught')) {
+    game.restart();
+  } else if (e.code === 'Enter' || e.code === 'Space') {
+    e.preventDefault();
+    if (game.state === 'menu' && screens.menu.offsetParent !== null) play(unlocked);
+    else if (game.state === 'paused') resume();
+    else if (game.state === 'won' && !screens.won.classList.contains('hidden')) $('btn-next').click();
   }
-  if (jumpKey && game.state === 'playing') {
-    sound.unlock();
-    game.press();
-  } else if ((jumpKey || e.code === 'Enter') && (game.state === 'menu' || game.state === 'over')) {
-    startRun();
-  } else if ((jumpKey || e.code === 'Enter') && game.state === 'paused') {
-    resume();
-  }
+});
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  updateMove();
+});
+window.addEventListener('blur', () => {
+  keys.clear();
+  stopStick();
 });
 
 // iPad Safari ignores user-scalable=no: block pinch and double-tap zoom directly.
@@ -149,57 +273,44 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // --- Sizing ------------------------------------------------------------------
-let dpr = 1;
-let unit = 1; // CSS pixels per world unit
-let viewW = MIN_VIEW_W;
-let topPad = 0;
+const pauseBtn = $('btn-pause');
+const view: View = { dpr: 1, width: 0, height: 0, ox: 0, oy: 0, tile: 32, stick: null };
 
 function resize(): void {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  // Fit the world's height, but never show less than MIN_VIEW_W across
-  // (in portrait the extra room becomes sky).
-  unit = Math.min(h / WORLD_H, w / MIN_VIEW_W);
-  viewW = w / unit;
-  topPad = h / unit - WORLD_H;
-  game.setView(viewW);
+  view.width = window.innerWidth;
+  view.height = window.innerHeight;
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(view.width * view.dpr);
+  canvas.height = Math.round(view.height * view.dpr);
 }
 window.addEventListener('resize', resize);
 // iPad rotation sometimes reports the old size on the first event.
 window.addEventListener('orientationchange', () => setTimeout(resize, 250));
 resize();
 
-// --- HUD ---------------------------------------------------------------------
-const metersEl = $('meters');
-const bonesEl = $('bones');
-const leadEl = $('lead-fill');
-let shown = '';
-
-function updateHud(): void {
-  const lead = Math.round(game.shownLead * 100);
-  const key = `${game.meters}|${game.bones}|${lead}`;
-  if (key === shown) return;
-  shown = key;
-  metersEl.textContent = `${game.meters} m`;
-  bonesEl.textContent = `🦴 ${game.bones}`;
-  leadEl.style.width = `${Math.max(4, lead)}%`;
-  leadEl.classList.toggle('danger', lead < 35);
+/** Fit the level between the top bar and the hint line. */
+function layout(): void {
+  const lvl = game.level;
+  // Below the top buttons (which sit inside the iPad's safe area).
+  const top = Math.max(76, pauseBtn.getBoundingClientRect().bottom + 10);
+  const bottom = 64;
+  const side = 16;
+  view.tile = Math.max(8, Math.min((view.width - side * 2) / lvl.cols, (view.height - top - bottom) / lvl.rows));
+  view.ox = (view.width - lvl.cols * view.tile) / 2;
+  view.oy = top + (view.height - top - bottom - lvl.rows * view.tile) / 2;
 }
 
 // --- Loop --------------------------------------------------------------------
 let last = performance.now();
 function frame(now: number): void {
-  // Clamp so a hitch (or a return from the background) can't skip through obstacles.
+  // Clamp so a hitch (or a return from the background) can't skip through walls.
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
 
   game.update(dt);
-  ctx.setTransform(dpr * unit, 0, 0, dpr * unit, 0, topPad * dpr * unit);
-  render(ctx, game, viewW, topPad);
-  updateHud();
+  layout();
+  view.stick = stick;
+  render(ctx, game, view);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -210,4 +321,10 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       // Offline support is a bonus; the game works without it.
     });
   });
+}
+
+// Dev shortcut: ?level=3 jumps straight into level 3.
+if (import.meta.env.DEV) {
+  const n = Number(new URLSearchParams(location.search).get('level'));
+  if (n >= 1 && n <= LEVELS.length) play(n - 1);
 }

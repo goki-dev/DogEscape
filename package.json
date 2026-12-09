@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "build": "tsc && vite build",
     "preview": "vite preview --host",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "check": "vite build --ssr scripts/check-levels.ts --outDir node_modules/.cache/check --emptyOutDir --logLevel warn && node node_modules/.cache/check/check-levels.js"
   },
   "devDependencies": {
     "typescript": "^7.0.2",
