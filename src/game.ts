@@ -2,9 +2,9 @@ import type { Sound } from './audio';
 import { LEVELS, type LevelDef, type WatcherDef } from './levels';
 
 // --- Tuning -------------------------------------------------------------------
-export const DOG_R = 0.3; // dog radius, in tiles
-const DOG_SPEED = 3.6; // tiles per second
-const SPOT_TIME = 0.35; // seconds in view before a watcher grabs you
+export const DOG_R = 0.32; // dog radius, in tiles
+const DOG_SPEED = 3; // tiles per second
+const SPOT_TIME = 0.6; // seconds in view before a watcher grabs you (forgiving, for small kids)
 const CALM_RATE = 1.5; // how fast suspicion fades once out of view
 const DISGUISE_TIME = 0.5; // seconds standing still to become a plant
 const CAUGHT_PAUSE = 1.3; // seconds of "Busted!" before the level restarts
@@ -108,7 +108,7 @@ export class Watcher {
     this.y = def.at[1] + 0.5;
     this.range = def.range ?? DEFAULT_RANGE;
     this.fov = def.fov ?? DEFAULT_FOV;
-    this.speed = def.speed ?? 1.6;
+    this.speed = def.speed ?? 1.3;
     this.turnSpeed = def.turnSpeed ?? 180;
     this.spin = def.spin ?? 0;
     this.face = def.face ?? def.looks?.[0]?.angle ?? 0;
@@ -218,11 +218,12 @@ export class Dog {
   x = 0;
   y = 0;
   face = -90; // degrees
+  right = true; // drawn facing right (or left)
   moving = false;
   still = 0; // seconds standing still
   hasPlant = false;
   disguise = 0; // 0..1 while turning into a plant; 1 = a plant
-  hidden = false; // inside a basket
+  hidden = false; // inside a cabinet
   wag = 0;
   step = 0;
 
@@ -335,6 +336,7 @@ export class Game {
       dog.x = x;
       dog.y = y;
       dog.face = Math.atan2(this.moveY, this.moveX) / DEG;
+      if (Math.abs(this.moveX) > 0.15) dog.right = this.moveX > 0;
       dog.still = 0;
       dog.step += dt * 14 * speed;
       dog.wag += dt * 10;

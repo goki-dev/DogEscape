@@ -35,7 +35,7 @@ export class Sound {
     this.tone(700, 1000, 0.12, 'triangle', 0.16);
   }
 
-  /** Into a basket. */
+  /** Into a cabinet. */
   hide(): void {
     this.tone(320, 180, 0.12, 'triangle', 0.18);
   }

@@ -5,7 +5,7 @@
 import { Level, Watcher } from '../src/game';
 import { LEVELS } from '../src/levels';
 
-const STEP = 0.28; // seconds per tile at the dog's speed (3.6 tiles per second)
+const STEP = 0.34; // seconds per tile at the dog's speed (3 tiles per second)
 const MAX_TIME = 90;
 const STILL_STEPS = Math.ceil(0.5 / STEP); // steps standing still to become a plant
 const SOLID = new Set(['#', ' ', 'B', 'C', 'T', 'P']);

@@ -1,15 +1,16 @@
 # Dog Escape
 
 Sneak out of the house and get to the park! A top-down stealth puzzle game for the browser,
-made for **Safari on iPad** (it also works on desktop and phones).
+made for **Safari on iPad** and sized for small kids (big tiles, big buttons, a forgiving spot timer).
+It also works on desktop and phones.
 Plain TypeScript and a 2D canvas, built with Vite.
 
 ## How to play
 
 - **Drag anywhere** to move (a joystick appears under your finger). Keyboard: arrow keys or WASD.
-- Reach the **garden gate** to finish the level.
+- Reach the **green door** to finish the level.
 - Stay out of the yellow **view cones**. If someone sees you for a moment, you're caught and the level restarts.
-- **Baskets**: walk in and nobody can see you.
+- **Cabinets**: walk in and nobody can see you.
 - **Plant disguise**: pick up the little plant, then stand still to turn into a pot plant.
   Watchers ignore you even when you're right in front of them, until you move.
 - **R** restarts the level, **P** / **Esc** pauses.

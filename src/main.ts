@@ -146,7 +146,7 @@ soundBtn.addEventListener('click', () => {
 paintSound();
 
 // --- Input: drag anywhere for a floating joystick, or arrow keys / WASD ---------
-const STICK_RADIUS = 46; // CSS pixels for full speed
+const STICK_RADIUS = 60; // CSS pixels for full speed
 let stick: View['stick'] = null;
 let stickId: number | null = null;
 
@@ -292,10 +292,13 @@ resize();
 function layout(): void {
   const lvl = game.level;
   // Below the top buttons (which sit inside the iPad's safe area).
-  const top = Math.max(76, pauseBtn.getBoundingClientRect().bottom + 10);
-  const bottom = 64;
-  const side = 16;
-  view.tile = Math.max(8, Math.min((view.width - side * 2) / lvl.cols, (view.height - top - bottom) / lvl.rows));
+  const top = Math.max(90, pauseBtn.getBoundingClientRect().bottom + 12);
+  const bottom = 84;
+  const side = 12;
+  // The outer walls may run a little off the edges: more room for the rooms.
+  const cols = lvl.cols - 0.7;
+  const rows = lvl.rows - 0.7;
+  view.tile = Math.max(8, Math.min((view.width - side * 2) / cols, (view.height - top - bottom) / rows));
   view.ox = (view.width - lvl.cols * view.tile) / 2;
   view.oy = top + (view.height - top - bottom - lvl.rows * view.tile) / 2;
 }
