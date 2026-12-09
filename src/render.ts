@@ -394,16 +394,15 @@ function pickup(ctx: CanvasRenderingContext2D, c: number, r: number, time: numbe
 function drawCone(ctx: CanvasRenderingContext2D, level: Level, w: Watcher, caught: boolean): void {
   const pts = w.cone(level);
   const s = caught ? 1 : w.suspicion;
-  const g = Math.round(236 - 160 * s);
-  const b = Math.round(140 - 60 * s);
-  ctx.fillStyle = `rgba(255, ${g}, ${b}, ${0.4 + 0.2 * s})`;
+  // Red, and redder and stronger while they're noticing the dog.
+  ctx.fillStyle = `rgba(240, ${Math.round(70 - 40 * s)}, ${Math.round(70 - 40 * s)}, ${0.38 + 0.22 * s})`;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = `rgba(255, ${g - 40}, ${b - 60}, 0.6)`;
-  ctx.lineWidth = 0.03;
+  ctx.strokeStyle = 'rgba(190, 25, 25, 0.85)';
+  ctx.lineWidth = 0.05;
   ctx.stroke();
 }
 

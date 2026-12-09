@@ -57,12 +57,55 @@ export class Sound {
     this.tone(659, 659, 0.1, 'triangle', 0.22, 0.1);
     this.tone(784, 784, 0.1, 'triangle', 0.22, 0.2);
     this.tone(1047, 1047, 0.3, 'triangle', 0.22, 0.3);
-    this.bark(0.55);
+    // Happy barking at the door: "Woof! Woof! Woof-woof!"
+    this.bark(0.15);
+    this.bark(0.5);
+    this.bark(0.85, 1.12);
+    this.bark(1.03, 1.12);
   }
 
-  bark(delay = 0): void {
-    this.tone(560, 280, 0.09, 'sawtooth', 0.14, delay);
-    this.tone(600, 300, 0.1, 'sawtooth', 0.14, delay + 0.13);
+  /** One "woof": a pitch that jumps up then drops, through a mouth-like filter, plus a breathy burst. */
+  bark(delay = 0, pitch = 1): void {
+    if (this.muted || !this.ctx || !this.out || this.ctx.state !== 'running') return;
+    const ac = this.ctx;
+    const t = ac.currentTime + delay;
+    const dur = 0.16;
+
+    const osc = ac.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(320 * pitch, t);
+    osc.frequency.linearRampToValueAtTime(520 * pitch, t + 0.03);
+    osc.frequency.exponentialRampToValueAtTime(210 * pitch, t + dur);
+
+    const filter = ac.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.4;
+    filter.frequency.setValueAtTime(900 * pitch, t);
+    filter.frequency.linearRampToValueAtTime(1500 * pitch, t + 0.03);
+    filter.frequency.exponentialRampToValueAtTime(600 * pitch, t + dur);
+
+    const gain = ac.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.5, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(filter).connect(gain).connect(this.out);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+
+    // Breathy noise at the start of the woof.
+    const len = Math.floor(ac.sampleRate * 0.06);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const noise = ac.createBufferSource();
+    noise.buffer = buf;
+    const nf = ac.createBiquadFilter();
+    nf.type = 'bandpass';
+    nf.frequency.value = 1200 * pitch;
+    const ng = ac.createGain();
+    ng.gain.value = 0.25;
+    noise.connect(nf).connect(ng).connect(this.out);
+    noise.start(t);
   }
 
   caught(): void {
