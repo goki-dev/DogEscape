@@ -1,4 +1,4 @@
-import type { Dog, Game, Level, Watcher } from './game';
+import { WALL_HALF, type Dog, type Game, type Level, type Watcher } from './game';
 
 export interface View {
   dpr: number;
@@ -82,25 +82,32 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View): void
 
 // --- Floor, walls, exit --------------------------------------------------------
 
-function isFloor(t: string): boolean {
-  return t !== '#' && t !== ' ' && t !== 'E';
-}
-
 function drawFloor(ctx: CanvasRenderingContext2D, level: Level): void {
+  // The floor runs to the middle of the outer walls; walls are thin strips on top.
+  const x0 = 0.5;
+  const y0 = 0.5;
+  const x1 = level.cols - 0.5;
+  const y1 = level.rows - 0.5;
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
-      if (!isFloor(level.at(c, r))) continue;
       ctx.fillStyle = (r + c) % 2 ? C.floor : C.floorAlt;
-      ctx.fillRect(c, r, 1.01, 1.01);
+      const l = Math.max(c, x0);
+      const t = Math.max(r, y0);
+      const w = Math.min(c + 1, x1) - l;
+      const h = Math.min(r + 1, y1) - t;
+      if (w > 0 && h > 0) ctx.fillRect(l, t, w + 0.01, h + 0.01);
     }
   }
   // Planks.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.clip();
   ctx.strokeStyle = C.plank;
   ctx.lineWidth = 0.03;
   ctx.beginPath();
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
-      if (!isFloor(level.at(c, r))) continue;
       line(ctx, c, r + 0.5, c + 1, r + 0.5);
       const off = (r * 0.37 + c * 0.5) % 1;
       line(ctx, c + off, r, c + off, r + 0.5);
@@ -108,6 +115,7 @@ function drawFloor(ctx: CanvasRenderingContext2D, level: Level): void {
     }
   }
   ctx.stroke();
+  ctx.restore();
 
   // Rugs.
   for (let r = 0; r < level.rows; r++) {
@@ -120,34 +128,38 @@ function drawFloor(ctx: CanvasRenderingContext2D, level: Level): void {
   }
 }
 
+/** Thin walls: a strip along the middle of each wall tile, with a front face where it meets the floor. */
 function drawWalls(ctx: CanvasRenderingContext2D, level: Level): void {
-  const isWall = (c: number, r: number) => level.at(c, r) === '#' || level.at(c, r) === 'E';
+  const FACE = 0.16;
+  const rects: [number, number, number, number][] = [];
+  const faces: [number, number, number, number][] = [];
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
       if (level.at(c, r) !== '#') continue;
-      ctx.fillStyle = C.wall;
-      ctx.fillRect(c - 0.005, r - 0.005, 1.01, 1.01);
-      // A darker face where the wall meets the floor below it.
-      if (isFloor(level.at(c, r + 1))) {
-        ctx.fillStyle = C.wallFace;
-        ctx.fillRect(c - 0.005, r + 0.72, 1.01, 0.28);
+      for (const rect of level.wallRects(c, r)) {
+        rects.push(rect);
+        // Front face under the parts that run left-right, when there's floor below.
+        const [x0, , x1, y1] = rect;
+        const flat = x1 - x0 > WALL_HALF * 2 + 1e-6 || level.at(c, r + 1) !== '#';
+        if (flat && r < level.rows - 1 && level.at(c, r + 1) !== '#') faces.push([x0, y1, x1, y1 + FACE]);
       }
     }
   }
-  // Outline only the edges that face something else.
+  // Faces, then the outline of all strips, then the strips filled over it,
+  // so only the outside edge of the joined-up walls is outlined.
+  ctx.fillStyle = C.wallFace;
   ctx.strokeStyle = C.wallEdge;
-  ctx.lineWidth = 0.06;
-  ctx.beginPath();
-  for (let r = 0; r < level.rows; r++) {
-    for (let c = 0; c < level.cols; c++) {
-      if (level.at(c, r) !== '#') continue;
-      if (!isWall(c, r - 1)) line(ctx, c, r, c + 1, r);
-      if (!isWall(c, r + 1)) line(ctx, c, r + 1, c + 1, r + 1);
-      if (!isWall(c - 1, r)) line(ctx, c, r, c, r + 1);
-      if (!isWall(c + 1, r)) line(ctx, c + 1, r, c + 1, r + 1);
-    }
+  ctx.lineWidth = 0.05;
+  for (const [x0, y0, x1, y1] of faces) {
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
   }
-  ctx.stroke();
+  ctx.lineWidth = 0.1;
+  for (const [x0, y0, x1, y1] of rects) ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.fillStyle = C.wall;
+  for (const [x0, y0, x1, y1] of rects) ctx.fillRect(x0 - 0.002, y0 - 0.002, x1 - x0 + 0.004, y1 - y0 + 0.004);
+  ctx.fillStyle = C.wallFace;
+  for (const [x0, y0, x1, y1] of faces) ctx.fillRect(x0 - 0.002, y0 + 0.02, x1 - x0 + 0.004, y1 - y0 - 0.04);
 }
 
 /** Green doors in the outer wall. They swing open as the dog gets close. */
@@ -169,13 +181,17 @@ function drawExits(ctx: CanvasRenderingContext2D, level: Level, game: Game): voi
     const won = game.state === 'won';
     const open = won ? 1 : near ? 0.75 : 0;
 
+    // The door stands in the thin wall, a little taller than a tile.
+    const bottom = g.r + 0.5 + WALL_HALF + 0.16;
+    const top = bottom - 1.05;
+    const dh = bottom - top - 0.1;
     // Frame.
-    roundRect(ctx, g.c - 0.06, g.r - 0.02, g.n + 0.12, 1.06, 0.12, C.woodDark, C.ink);
+    roundRect(ctx, g.c - 0.06, top - 0.08, g.n + 0.12, bottom - top + 0.08, 0.12, C.woodDark, C.ink);
     // Daylight through the doorway.
     ctx.fillStyle = '#bff0a8';
-    ctx.fillRect(g.c + 0.06, g.r + 0.08, g.n - 0.12, 0.92);
+    ctx.fillRect(g.c + 0.06, top + 0.02, g.n - 0.12, dh);
     ctx.fillStyle = '#8fcf6b';
-    ctx.fillRect(g.c + 0.06, g.r + 0.62, g.n - 0.12, 0.38);
+    ctx.fillRect(g.c + 0.06, top + dh * 0.55, g.n - 0.12, dh * 0.45);
 
     // One leaf per tile, hinged on the outside edges.
     for (let i = 0; i < g.n; i++) {
@@ -183,17 +199,17 @@ function drawExits(ctx: CanvasRenderingContext2D, level: Level, game: Game): voi
       const hinge = left ? g.c + 0.06 + i : g.c + i + 0.94;
       const w = 0.88 * (1 - open * 0.8);
       const x = left ? hinge : hinge - w;
-      roundRect(ctx, x, g.r + 0.08, w, 0.92, 0.06, C.door, C.ink);
+      roundRect(ctx, x, top + 0.02, w, dh, 0.06, C.door, C.ink);
       if (w > 0.3) {
         // Panels and a knob.
         const px = x + w * 0.16;
         const pw = w * 0.68;
-        roundRect(ctx, px, g.r + 0.18, pw, 0.3, 0.04, C.doorLight, null);
-        roundRect(ctx, px, g.r + 0.56, pw, 0.34, 0.04, C.doorLight, null);
-        ring(ctx, left ? x + w - 0.12 : x + 0.12, g.r + 0.55, 0.06, '#ffd166', C.ink);
+        roundRect(ctx, px, top + 0.12, pw, dh * 0.36, 0.04, C.doorLight, null);
+        roundRect(ctx, px, top + 0.2 + dh * 0.4, pw, dh * 0.4, 0.04, C.doorLight, null);
+        ring(ctx, left ? x + w - 0.12 : x + 0.12, top + dh * 0.5, 0.06, '#ffd166', C.ink);
       } else {
         ctx.fillStyle = C.doorDark;
-        ctx.fillRect(x + 0.04, g.r + 0.14, Math.max(0, w - 0.08), 0.8);
+        ctx.fillRect(x + 0.04, top + 0.08, Math.max(0, w - 0.08), dh - 0.12);
       }
     }
 

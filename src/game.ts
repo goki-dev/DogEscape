@@ -16,7 +16,11 @@ const DEG = Math.PI / 180;
 
 // --- Tiles --------------------------------------------------------------------
 const SOLID = new Set(['#', ' ', 'B', 'C', 'T', 'P']);
-const BLOCKS_SIGHT = new Set(['#', ' ', 'B']);
+/** Walls are thin strips along the middle of their tiles, so rooms get the rest. */
+export const WALL_HALF = 0.2;
+
+/** A solid box: [left, top, right, bottom]. */
+export type Rect = [number, number, number, number];
 
 export class Level {
   readonly cols: number;
@@ -52,8 +56,33 @@ export class Level {
     return SOLID.has(this.at(c, r));
   }
 
+  /** The thin wall strip in a wall tile: a middle square plus arms towards neighbouring walls. */
+  wallRects(c: number, r: number): Rect[] {
+    const h = WALL_HALF;
+    const mx = c + 0.5;
+    const my = r + 0.5;
+    const rects: Rect[] = [[mx - h, my - h, mx + h, my + h]];
+    if (this.at(c - 1, r) === '#') rects.push([c, my - h, mx, my + h]);
+    if (this.at(c + 1, r) === '#') rects.push([mx, my - h, c + 1, my + h]);
+    if (this.at(c, r - 1) === '#') rects.push([mx - h, r, mx + h, my]);
+    if (this.at(c, r + 1) === '#') rects.push([mx - h, my, mx + h, r + 1]);
+    return rects;
+  }
+
+  /** The solid parts of a tile. */
+  solidRects(c: number, r: number): Rect[] {
+    const t = this.at(c, r);
+    if (t === '#') return this.wallRects(c, r);
+    return SOLID.has(t) ? [[c, r, c + 1, r + 1]] : [];
+  }
+
   blocksSight(x: number, y: number): boolean {
-    return BLOCKS_SIGHT.has(this.tileAt(x, y));
+    const c = Math.floor(x);
+    const r = Math.floor(y);
+    const t = this.at(c, r);
+    if (t === ' ' || t === 'B') return true;
+    if (t !== '#') return false;
+    return this.wallRects(c, r).some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   }
 
   /** Can you see from (x1, y1) to (x2, y2) without a wall in the way? */
@@ -370,32 +399,29 @@ export class Game {
     }
   }
 
-  /** Slide the dog's circle out of any solid tile it overlaps. */
+  /** Slide the dog's circle out of anything solid it overlaps. */
   private collide(x: number, y: number): [number, number] {
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       for (let r = Math.floor(y - DOG_R); r <= Math.floor(y + DOG_R); r++) {
         for (let c = Math.floor(x - DOG_R); c <= Math.floor(x + DOG_R); c++) {
-          if (!this.level.solid(c, r)) continue;
-          const nx = Math.max(c, Math.min(x, c + 1));
-          const ny = Math.max(r, Math.min(y, r + 1));
-          const dx = x - nx;
-          const dy = y - ny;
-          const d = Math.hypot(dx, dy);
-          if (d >= DOG_R) continue;
-          if (d > 1e-6) {
-            x = nx + (dx / d) * DOG_R;
-            y = ny + (dy / d) * DOG_R;
-          } else {
-            // Centre inside the tile (shouldn't happen): push out the short way.
-            const left = x - c;
-            const right = c + 1 - x;
-            const up = y - r;
-            const down = r + 1 - y;
-            const m = Math.min(left, right, up, down);
-            if (m === left) x = c - DOG_R;
-            else if (m === right) x = c + 1 + DOG_R;
-            else if (m === up) y = r - DOG_R;
-            else y = r + 1 + DOG_R;
+          for (const [x0, y0, x1, y1] of this.level.solidRects(c, r)) {
+            const nx = Math.max(x0, Math.min(x, x1));
+            const ny = Math.max(y0, Math.min(y, y1));
+            const dx = x - nx;
+            const dy = y - ny;
+            const d = Math.hypot(dx, dy);
+            if (d >= DOG_R) continue;
+            if (d > 1e-6) {
+              x = nx + (dx / d) * DOG_R;
+              y = ny + (dy / d) * DOG_R;
+            } else {
+              // Centre inside the box (shouldn't happen): push out the short way.
+              const m = Math.min(x - x0, x1 - x, y - y0, y1 - y);
+              if (m === x - x0) x = x0 - DOG_R;
+              else if (m === x1 - x) x = x1 + DOG_R;
+              else if (m === y - y0) y = y0 - DOG_R;
+              else y = y1 + DOG_R;
+            }
           }
         }
       }
