@@ -141,6 +141,10 @@ function beagleHead(parent: THREE.Object3D): { head: THREE.Group; ears: THREE.Gr
   const shiny = mat('#141010', 0.15);
   // A domed tan head.
   add(head, ball(0.21), tan).scale.set(1.05, 0.97, 0.92);
+  // The white blaze: a thin slice of the head shape, nudged forward, so it lies on the
+  // skin as a narrow stripe up the forehead that widens down towards the muzzle.
+  add(head, ball(0.21), white, 0.024, -0.008, 0).scale.set(1.05, 0.97, 0.22);
+  add(head, ball(0.21), white, 0.03, -0.07, 0).scale.set(1.05, 0.97, 0.42);
   // A long, square, white muzzle with soft jowls and a big black nose.
   const muzzle = add(head, pill(0.105, 0.14), white, 0.22, -0.06, 0);
   muzzle.rotation.z = Math.PI / 2;
