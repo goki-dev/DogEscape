@@ -1,0 +1,871 @@
+/**
+ * The 3D view (Three.js): toy-like models built from simple rounded shapes,
+ * soft lighting and shadows, and a camera looking down at an angle.
+ *
+ * Game coordinates map straight across: game x is 3D x, game y is 3D z, and
+ * 3D y is height. One tile is one unit. Models face +x, like angle 0.
+ */
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { Dog, Game, Level, Watcher } from './game';
+import type { LevelDef } from './levels';
+
+const DEG = Math.PI / 180;
+const WALL_H = 0.7;
+const PITCH = 57 * DEG; // how steeply the camera looks down
+const DOG_SCALE = 1.35;
+const WATCHER_SCALE = 1;
+
+/** Where the board may go on screen, in CSS pixels. */
+export interface Frame {
+  width: number;
+  height: number;
+  dpr: number;
+  top: number; // space kept clear for the buttons
+  bottom: number; // and for the hint
+  side: number;
+}
+
+/** A point on screen, plus how many CSS pixels one tile is there. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  tile: number;
+}
+
+// --- Shared materials and shapes ------------------------------------------------
+const materials = new Map<string, THREE.MeshStandardMaterial>();
+function mat(color: string, rough = 0.75, metal = 0): THREE.MeshStandardMaterial {
+  const key = `${color}/${rough}/${metal}`;
+  let m = materials.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    materials.set(key, m);
+  }
+  return m;
+}
+const gold = () => mat('#ffcf4a', 0.3, 0.6);
+
+const shapes = new Map<string, THREE.BufferGeometry>();
+function shape<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  let g = shapes.get(key);
+  if (!g) {
+    g = make();
+    shapes.set(key, g);
+  }
+  return g as T;
+}
+const box = (w: number, h: number, d: number, r = 0.04) =>
+  shape(`box${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001)));
+const block = (w: number, h: number, d: number) => shape(`block${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
+const ball = (r: number) => shape(`ball${r}`, () => new THREE.SphereGeometry(r, 28, 18));
+const pill = (r: number, len: number) => shape(`pill${r},${len}`, () => new THREE.CapsuleGeometry(r, len, 8, 18));
+const cyl = (top: number, bottom: number, h: number) =>
+  shape(`cyl${top},${bottom},${h}`, () => new THREE.CylinderGeometry(top, bottom, h, 28));
+
+function add(
+  parent: THREE.Object3D,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material | THREE.Material[],
+  x = 0,
+  y = 0,
+  z = 0,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+function group(parent: THREE.Object3D, x = 0, y = 0, z = 0): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  parent.add(g);
+  return g;
+}
+
+/** Ease `value` towards `target` at `rate` per second, frame-rate independent. */
+function ease(value: number, target: number, rate: number, dt: number): number {
+  return target + (value - target) * Math.exp(-rate * dt);
+}
+
+/** Wrap radians into -PI..PI. */
+function wrapRad(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+// --- Textures --------------------------------------------------------------------
+function plankTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  for (let row = 0; row < 8; row++) {
+    let x = -((row * 97) % 200);
+    while (x < 512) {
+      const len = 160 + ((row * 31 + x) % 90);
+      const shade = 228 + ((row * 13 + x) % 20);
+      g.fillStyle = `rgb(${shade}, ${shade - 38}, ${shade - 95})`;
+      g.fillRect(x, row * 64, len, 64);
+      g.strokeStyle = 'rgba(120, 75, 35, 0.35)';
+      g.lineWidth = 3;
+      g.strokeRect(x, row * 64, len, 64);
+      x += len;
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+// --- Models ------------------------------------------------------------------------
+const BEAGLE = {
+  tan: '#d08a45',
+  white: '#fffaf2',
+  saddle: '#2e2622',
+  ear: '#8a4f22',
+};
+
+function beagleHead(parent: THREE.Object3D): { head: THREE.Group; ears: THREE.Group[]; hat: THREE.Group; eyes: THREE.Mesh[] } {
+  const head = group(parent);
+  const tan = mat(BEAGLE.tan, 0.8);
+  const white = mat(BEAGLE.white, 0.8);
+  const shiny = mat('#141010', 0.15);
+  add(head, ball(0.22), tan).scale.set(1, 0.95, 0.95);
+  add(head, ball(0.07), white, 0.15, 0.07, 0).scale.set(0.8, 2.2, 0.9);
+  add(head, ball(0.13), white, 0.2, -0.07, 0).scale.set(1.15, 0.8, 1);
+  add(head, ball(0.05), shiny, 0.345, -0.03, 0);
+  const eyes: THREE.Mesh[] = [];
+  const ears: THREE.Group[] = [];
+  for (const s of [-1, 1]) {
+    const eye = add(head, ball(0.052), shiny, 0.165, 0.06, s * 0.11);
+    add(eye, ball(0.017), mat('#ffffff', 0.2), 0.035, 0.022, s * 0.008);
+    eyes.push(eye);
+    const ear = group(head, -0.02, 0.1, s * 0.2);
+    const flap = add(ear, ball(0.12), mat(BEAGLE.ear, 0.85), 0, -0.18, 0);
+    flap.scale.set(0.7, 1.6, 0.3);
+    ear.rotation.x = s * 0.22;
+    ears.push(ear);
+  }
+  // A little leaf hat: shows the dog is carrying the plant disguise.
+  const hat = group(head, -0.02, 0.2, 0);
+  for (const [x, z, rz, ry] of [
+    [0.04, 0.04, -0.5, 0.4],
+    [-0.05, -0.03, 0.5, -0.5],
+    [0, 0, 0, 1.3],
+  ]) {
+    const leaf = add(hat, ball(0.09), mat(ry > 1 ? '#5cc26a' : '#3fa34d', 0.6), x, 0.06, z);
+    leaf.scale.set(0.5, 1.2, 0.25);
+    leaf.rotation.set(0, ry, rz);
+  }
+  hat.visible = false;
+  return { head, ears, hat, eyes };
+}
+
+/** A potted plant. Returns the leaves so they can sway. */
+function pottedPlant(parent: THREE.Object3D): THREE.Group {
+  const pot = mat('#d0703c', 0.7);
+  add(parent, cyl(0.24, 0.17, 0.34), pot, 0, 0.17, 0);
+  add(parent, cyl(0.27, 0.26, 0.08), mat('#e0834d', 0.7), 0, 0.34, 0);
+  add(parent, cyl(0.235, 0.235, 0.02), mat('#5a3a22', 1), 0, 0.37, 0);
+  const leaves = group(parent, 0, 0.36, 0);
+  const dark = mat('#3fa34d', 0.6);
+  const light = mat('#5cc26a', 0.6);
+  for (const [x, y, z, r, light1] of [
+    [0, 0.36, 0, 0.27, 0],
+    [-0.18, 0.2, 0.06, 0.2, 1],
+    [0.18, 0.22, -0.04, 0.21, 1],
+    [0.06, 0.55, 0.08, 0.17, 1],
+    [-0.08, 0.2, -0.16, 0.18, 0],
+    [0.06, 0.18, 0.17, 0.17, 0],
+  ]) {
+    add(leaves, ball(r), light1 ? light : dark, x, y, z);
+  }
+  return leaves;
+}
+
+class DogModel {
+  readonly root: THREE.Group;
+  private readonly body: THREE.Group;
+  private readonly legs: THREE.Group[] = [];
+  private readonly tail: THREE.Group;
+  private readonly head: THREE.Group;
+  private readonly ears: THREE.Group[];
+  private readonly hat: THREE.Group;
+  private readonly eyes: THREE.Mesh[];
+  private readonly plant: THREE.Group;
+  private readonly plantLeaves: THREE.Group;
+  private readonly plantTail: THREE.Group;
+  private heading = 0.5;
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+    this.body = group(this.root);
+    this.body.scale.setScalar(DOG_SCALE);
+    const tan = mat(BEAGLE.tan, 0.8);
+    const white = mat(BEAGLE.white, 0.8);
+    const b = this.body;
+
+    add(b, pill(0.2, 0.36), tan, 0, 0.42, 0).rotation.z = Math.PI / 2;
+    add(b, ball(0.2), mat(BEAGLE.saddle, 0.8), -0.06, 0.52, 0).scale.set(1.35, 0.55, 1.05);
+    add(b, ball(0.19), white, 0.02, 0.34, 0).scale.set(1.5, 0.7, 0.95);
+    add(b, ball(0.17), white, 0.24, 0.44, 0).scale.set(0.8, 1, 0.95);
+
+    for (const [x, z] of [
+      [0.2, 0.11],
+      [0.2, -0.11],
+      [-0.2, 0.11],
+      [-0.2, -0.11],
+    ]) {
+      const leg = group(b, x, 0.3, z);
+      add(leg, pill(0.065, 0.2), white, 0, -0.14, 0);
+      this.legs.push(leg);
+    }
+
+    this.tail = group(b, -0.32, 0.52, 0);
+    const tailInner = group(this.tail);
+    tailInner.rotation.z = 0.45;
+    add(tailInner, pill(0.045, 0.26), tan, 0, 0.15, 0);
+    add(tailInner, ball(0.06), white, 0, 0.32, 0);
+
+    const collar = add(b, shape('collar', () => new THREE.TorusGeometry(0.13, 0.03, 10, 30)), mat('#e63b3b', 0.5), 0.27, 0.58, 0);
+    collar.rotation.set(0.4, Math.PI / 2, 0);
+    add(b, ball(0.045), gold(), 0.35, 0.47, 0);
+
+    const h = beagleHead(b);
+    h.head.position.set(0.36, 0.76, 0);
+    h.head.scale.setScalar(1.12); // a big puppy head
+    this.head = h.head;
+    this.ears = h.ears;
+    this.hat = h.hat;
+    this.eyes = h.eyes;
+
+    // The plant disguise, with the tail poking out.
+    this.plant = group(this.root);
+    this.plantLeaves = pottedPlant(this.plant);
+    this.plantTail = group(this.plant, -0.18, 0.5, 0.12);
+    const pt = group(this.plantTail);
+    pt.rotation.z = 0.9;
+    add(pt, pill(0.05, 0.2), tan, 0, 0.12, 0);
+    add(pt, ball(0.065), white, 0, 0.26, 0);
+    this.plant.visible = false;
+  }
+
+  reset(): void {
+    this.heading = 0.6; // facing down and right, towards the camera
+  }
+
+  update(dog: Dog, game: Game, dt: number): void {
+    const t = game.time;
+    this.root.visible = !dog.hidden;
+    this.root.position.set(dog.x, 0, dog.y);
+
+    // Turn smoothly towards where the dog is going.
+    if (dog.moving) this.heading += wrapRad(dog.face * DEG - this.heading) * Math.min(1, dt * 12);
+    let hop = 0;
+    if (game.state === 'won') {
+      hop = Math.abs(Math.sin(t * 9)) * 0.18;
+    }
+    this.body.rotation.y = -this.heading;
+    this.body.position.y = hop + (dog.moving ? Math.abs(Math.sin(dog.step)) * 0.05 : 0);
+
+    // Legs trot while moving.
+    const swing = dog.moving ? Math.sin(dog.step) * 0.6 : 0;
+    this.legs.forEach((leg, i) => (leg.rotation.z = (i === 0 || i === 3 ? 1 : -1) * swing));
+    this.tail.rotation.x = Math.sin(dog.wag) * (game.state === 'won' ? 0.8 : 0.5);
+    this.head.rotation.z = dog.moving ? Math.sin(dog.step * 2) * 0.04 : Math.sin(t * 1.5) * 0.05;
+    for (const [i, ear] of this.ears.entries()) ear.rotation.z = dog.moving ? Math.sin(dog.step + i) * 0.25 : 0;
+    const blink = t % 3.7 < 0.12 ? 0.15 : 1;
+    for (const e of this.eyes) e.scale.y = blink;
+    this.hat.visible = dog.hasPlant;
+
+    // Turning into a plant: the dog shrinks away and the plant grows.
+    const d = dog.hidden ? 0 : dog.disguise;
+    this.plant.visible = d > 0;
+    this.body.visible = d < 1;
+    if (d > 0) {
+      this.plant.scale.setScalar(0.3 + 0.7 * d);
+      this.body.scale.setScalar(DOG_SCALE * (1 - 0.6 * d));
+      this.plant.rotation.y = (1 - d) * 3;
+      this.plantLeaves.rotation.z = Math.sin(t * 1.6) * 0.05;
+      this.plantTail.visible = d >= 1;
+      this.plantTail.rotation.x = Math.sin(t * 5) * 0.35;
+    } else {
+      this.body.scale.setScalar(DOG_SCALE);
+    }
+  }
+}
+
+const SHIRTS = ['#e8557a', '#4f86ec', '#8d63d6', '#2fae86'];
+const HAIR = ['#4a2c1a', '#e3b04b', '#1f1f2b', '#b5522c'];
+
+class WatcherModel {
+  readonly root: THREE.Group;
+  private readonly legs: THREE.Group[] = [];
+  private readonly arms: THREE.Group[] = [];
+  private readonly head: THREE.Group;
+  private grab = 0;
+
+  constructor(parent: THREE.Object3D, id: number) {
+    this.root = group(parent);
+    const g = group(this.root);
+    g.scale.setScalar(WATCHER_SCALE);
+    const skin = mat('#f2c59b', 0.7);
+    const shirt = mat(SHIRTS[id % SHIRTS.length], 0.8);
+    const hair = mat(HAIR[id % HAIR.length], 0.9);
+    const pants = mat('#34416b', 0.8);
+
+    for (const s of [-1, 1]) {
+      const leg = group(g, 0, 0.6, s * 0.12);
+      add(leg, pill(0.1, 0.42), pants, 0, -0.3, 0);
+      add(leg, box(0.24, 0.1, 0.15, 0.04), mat('#2a2a2a', 0.6), 0.05, -0.55, 0);
+      this.legs.push(leg);
+    }
+    add(g, pill(0.24, 0.35), shirt, 0, 0.93, 0);
+    for (const s of [-1, 1]) {
+      const arm = group(g, 0.02, 1.13, s * 0.31);
+      add(arm, pill(0.075, 0.36), shirt, 0, -0.22, 0);
+      add(arm, ball(0.08), skin, 0, -0.48, 0);
+      arm.rotation.x = s * 0.12;
+      this.arms.push(arm);
+    }
+    this.head = group(g, 0, 1.45, 0);
+    add(this.head, ball(0.23), skin);
+    const cap = add(this.head, shape('hair', () => new THREE.SphereGeometry(0.245, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.55)), hair, -0.02, 0.02, 0);
+    cap.rotation.z = 0.35;
+    add(this.head, ball(0.12), hair, -0.2, -0.03, 0);
+    for (const s of [-1, 1]) add(this.head, ball(0.032), mat('#1b1412', 0.3), 0.21, 0.02, s * 0.08);
+    add(this.head, ball(0.035), skin, 0.23, -0.03, 0);
+  }
+
+  update(w: Watcher, catching: boolean, t: number, dt: number): void {
+    this.root.position.set(w.x, 0, w.y);
+    this.root.rotation.y = -w.face * DEG;
+    const swing = w.walking ? Math.sin(w.step) * 0.5 : 0;
+    this.legs[0].rotation.z = swing;
+    this.legs[1].rotation.z = -swing;
+    // Reach out to grab the dog.
+    this.grab = ease(this.grab, catching ? 1 : 0, 12, dt);
+    this.arms[0].rotation.z = -swing * 0.6 + this.grab * 1.35;
+    this.arms[1].rotation.z = swing * 0.6 + this.grab * 1.35;
+    // Lean in a little while suspicious.
+    this.head.rotation.z = -w.suspicion * 0.25 + (w.walking ? 0 : Math.sin(t * 1.3 + w.id) * 0.03);
+  }
+}
+
+/** The red view cone on the floor. */
+class Cone {
+  readonly mesh: THREE.Mesh;
+  readonly edge: THREE.Line;
+  private readonly fill: THREE.MeshBasicMaterial;
+  private readonly fan: Float32Array;
+  private readonly outline: Float32Array;
+
+  constructor(parent: THREE.Object3D, w: Watcher, level: Level) {
+    const n = w.cone(level).length; // centre + arc points
+    this.fan = new Float32Array((n - 2) * 9);
+    this.outline = new Float32Array((n + 1) * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.fan, 3));
+    this.fill = new THREE.MeshBasicMaterial({ color: '#ff3b3b', transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false });
+    this.mesh = new THREE.Mesh(geo, this.fill);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(this.outline, 3));
+    this.edge = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#c41818', toneMapped: false }));
+    this.edge.frustumCulled = false;
+    parent.add(this.mesh, this.edge);
+  }
+
+  update(w: Watcher, level: Level, caught: boolean): void {
+    const pts = w.cone(level);
+    const y = 0.035;
+    const [cx, cz] = pts[0];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const o = (i - 1) * 9;
+      this.fan.set([cx, y, cz, pts[i + 1][0], y, pts[i + 1][1], pts[i][0], y, pts[i][1]], o);
+    }
+    pts.forEach(([x, z], i) => this.outline.set([x, y + 0.005, z], i * 3));
+    this.outline.set([cx, y + 0.005, cz], pts.length * 3);
+    this.mesh.geometry.attributes.position.needsUpdate = true;
+    this.edge.geometry.attributes.position.needsUpdate = true;
+
+    // Redder and stronger while they're noticing the dog.
+    const s = caught ? 1 : w.suspicion;
+    this.fill.color.setRGB(1, 0.27 - 0.17 * s, 0.27 - 0.17 * s, THREE.SRGBColorSpace);
+    this.fill.opacity = 0.4 + 0.25 * s;
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.edge.geometry.dispose();
+    this.fill.dispose();
+    (this.edge.material as THREE.Material).dispose();
+  }
+}
+
+/** A green exit door in the outer wall, which swings open as the dog gets close. */
+class ExitDoor {
+  readonly root: THREE.Group;
+  private readonly leaves: THREE.Group[] = [];
+  private readonly arrow: THREE.Mesh;
+  private open = 0;
+  readonly x: number;
+  readonly z: number;
+
+  constructor(parent: THREE.Object3D, x: number, z: number, width: number, turn: number) {
+    this.x = x;
+    this.z = z;
+    this.root = group(parent, x, 0, z);
+    this.root.rotation.y = turn;
+    const doorH = 1.15;
+    const frame = mat('#8a5a34', 0.6);
+    const green = mat('#2fbf5b', 0.5);
+    const panel = mat('#5fd981', 0.5);
+    for (const s of [-1, 1]) add(this.root, box(0.16, doorH + 0.12, 0.46, 0.04), frame, s * (width / 2 + 0.02), (doorH + 0.12) / 2, 0);
+    add(this.root, box(width + 0.2, 0.16, 0.46, 0.04), frame, 0, doorH + 0.1, 0);
+    // A green mat outside, so the way out looks inviting.
+    add(this.root, box(width, 0.04, 0.9, 0.02), mat('#4fbf65', 0.9), 0, 0.02, -0.7);
+
+    const leafW = width / 2 - 0.03;
+    for (const s of [-1, 1]) {
+      const hinge = group(this.root, s * (width / 2 - 0.02), 0, 0);
+      const leaf = group(hinge, -s * (leafW / 2), 0, 0);
+      add(leaf, box(leafW, doorH - 0.04, 0.1, 0.03), green, 0, doorH / 2, 0);
+      for (const side of [-1, 1]) {
+        add(leaf, box(leafW * 0.7, 0.36, 0.04, 0.02), panel, 0, 0.74, side * 0.06);
+        add(leaf, box(leafW * 0.7, 0.34, 0.04, 0.02), panel, 0, 0.32, side * 0.06);
+        add(leaf, ball(0.055), gold(), -s * (leafW / 2 - 0.12), 0.55, side * 0.08);
+      }
+      this.leaves.push(hinge);
+    }
+
+    // A white arrow on the floor pointing at the door.
+    const s = new THREE.Shape();
+    s.moveTo(0, 0.42);
+    s.lineTo(0.38, 0);
+    s.lineTo(0.15, 0);
+    s.lineTo(0.15, -0.36);
+    s.lineTo(-0.15, -0.36);
+    s.lineTo(-0.15, 0);
+    s.lineTo(-0.38, 0);
+    s.closePath();
+    const arrowGeo = shape('arrow', () => new THREE.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2 }));
+    this.arrow = add(this.root, arrowGeo, mat('#ffffff', 0.4), 0, 0.03, 1.2);
+    this.arrow.rotation.x = -Math.PI / 2;
+  }
+
+  update(dog: Dog, won: boolean, t: number, dt: number): void {
+    const near = Math.hypot(dog.x - this.x, dog.y - this.z) < 2.4;
+    this.open = ease(this.open, near || won ? 1 : 0, 6, dt);
+    // Both leaves swing outwards.
+    this.leaves[0].rotation.y = this.open * 1.7;
+    this.leaves[1].rotation.y = -this.open * 1.7;
+    this.arrow.position.z = 1.25 - Math.abs(Math.sin(t * 4)) * 0.25;
+    this.arrow.visible = this.open < 0.5;
+  }
+}
+
+class Cabinet {
+  readonly root: THREE.Group;
+  private readonly doors: THREE.Group[] = [];
+  private open = 0;
+  readonly front: number; // z of the cabinet's front
+
+  constructor(parent: THREE.Object3D, readonly c: number, readonly r: number, back: number) {
+    this.root = group(parent, c + 0.5, 0, r + 0.5 + back);
+    this.front = r + 0.5 + back + 0.29;
+    const wood = mat('#c98b52', 0.6);
+    const light = mat('#dda46c', 0.6);
+    add(this.root, box(0.9, 1.08, 0.56, 0.05), wood, 0, 0.6, 0);
+    add(this.root, box(0.96, 0.08, 0.62, 0.03), light, 0, 1.16, 0);
+    add(this.root, block(0.78, 0.94, 0.02), mat('#3a2618', 1), 0, 0.6, 0.27); // dark inside
+    for (const sx of [-0.36, 0.36]) {
+      for (const sz of [-0.2, 0.2]) add(this.root, cyl(0.04, 0.03, 0.08), mat('#9c6534'), sx, 0.04, sz);
+    }
+    for (const s of [-1, 1]) {
+      const hinge = group(this.root, s * 0.42, 0, 0.29);
+      const door = group(hinge, -s * 0.21, 0, 0);
+      add(door, box(0.4, 0.96, 0.05, 0.03), light, 0, 0.6, 0);
+      add(door, box(0.26, 0.3, 0.03, 0.02), wood, 0, 0.8, 0.025);
+      add(door, box(0.26, 0.3, 0.03, 0.02), wood, 0, 0.4, 0.025);
+      add(door, ball(0.04), gold(), -s * 0.15, 0.6, 0.04);
+      this.doors.push(hinge);
+    }
+  }
+
+  update(dog: Dog, dt: number): { open: number } {
+    const inside = dog.hidden && Math.floor(dog.x) === this.c && Math.floor(dog.y) === this.r;
+    const near = Math.hypot(dog.x - (this.c + 0.5), dog.y - (this.r + 0.5)) < 1.3;
+    this.open = ease(this.open, inside ? 1 : near ? 0.35 : 0, 8, dt);
+    // Doors swing out towards the front.
+    this.doors[0].rotation.y = -this.open * 1.9;
+    this.doors[1].rotation.y = this.open * 1.9;
+    return { open: this.open };
+  }
+}
+
+// --- The scene --------------------------------------------------------------------
+export class Scene3D {
+  readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
+  private readonly sun: THREE.DirectionalLight;
+  private readonly floorMat: THREE.MeshStandardMaterial;
+  private world = new THREE.Group();
+  private def: LevelDef | null = null;
+  private level: Level | null = null;
+  private dog: DogModel;
+  private peek: ReturnType<typeof beagleHead>;
+  private watchers: WatcherModel[] = [];
+  private cones: Cone[] = [];
+  private doors: ExitDoor[] = [];
+  private cabinets: Cabinet[] = [];
+  private pickups: { c: number; r: number; obj: THREE.Group; glow: THREE.Mesh }[] = [];
+  private sways: THREE.Group[] = [];
+  private fitKey = '';
+  private size = { w: 0, h: 0, dpr: 0 };
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    const r = this.renderer;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene.background = new THREE.Color('#8fcf6b');
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5));
+    this.sun = new THREE.DirectionalLight('#fff1dc', 2.3);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.radius = 4;
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun, this.sun.target);
+
+    const grass = add(this.scene, new THREE.PlaneGeometry(200, 200), mat('#8fcf6b', 1), 0, -0.02, 0);
+    grass.rotation.x = -Math.PI / 2;
+    grass.castShadow = false;
+
+    this.floorMat = new THREE.MeshStandardMaterial({ map: plankTexture(), roughness: 0.6 });
+    this.scene.add(this.world);
+    this.dog = new DogModel(this.scene);
+    this.peek = beagleHead(this.scene);
+    this.peek.head.scale.setScalar(DOG_SCALE * 1.15);
+    this.peek.head.rotation.y = -Math.PI / 2; // looking out at the camera
+  }
+
+  /** Draw a frame. */
+  render(game: Game, frame: Frame, dt: number): void {
+    this.resize(frame);
+    const playing = game.state !== 'menu';
+    this.world.visible = playing;
+    this.dog.root.visible = playing;
+    this.peek.head.visible = false;
+    if (playing) {
+      if (game.level.def !== this.def) this.build(game.level);
+      if (game.level !== this.level) this.reset(game);
+      this.fit(game.level, frame);
+      this.animate(game, dt);
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Screen position of a point `h` tiles above the floor at game position (x, y). */
+  project(x: number, h: number, y: number): ScreenPoint {
+    const p = new THREE.Vector3(x, h, y).project(this.camera);
+    const q = new THREE.Vector3(x + 1, h, y).project(this.camera);
+    const w = this.size.w;
+    const hgt = this.size.h;
+    return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * hgt, tile: (Math.abs(q.x - p.x) / 2) * w };
+  }
+
+  private resize(f: Frame): void {
+    if (f.width === this.size.w && f.height === this.size.h && f.dpr === this.size.dpr) return;
+    this.size = { w: f.width, h: f.height, dpr: f.dpr };
+    this.renderer.setPixelRatio(f.dpr);
+    this.renderer.setSize(f.width, f.height, false);
+    this.fitKey = '';
+  }
+
+  /** Point the camera so the whole level fits the free part of the screen. */
+  private fit(level: Level, f: Frame): void {
+    const key = `${level.def.name}/${f.width}/${f.height}/${f.top}/${f.bottom}/${f.side}`;
+    if (key === this.fitKey) return;
+    this.fitKey = key;
+
+    const cam = this.camera;
+    cam.aspect = f.width / f.height;
+    cam.clearViewOffset();
+    cam.updateProjectionMatrix();
+    const target = new THREE.Vector3(level.cols / 2, 0, level.rows / 2);
+    const dir = new THREE.Vector3(0, Math.sin(PITCH), Math.cos(PITCH));
+    // The outer walls may run a little off the edges: more room for the rooms.
+    const m = 0.35;
+    const corners: THREE.Vector3[] = [];
+    for (const x of [m, level.cols - m]) {
+      for (const z of [m, level.rows - m]) {
+        for (const y of [0, WALL_H]) corners.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    const availW = Math.max(100, f.width - f.side * 2);
+    const availH = Math.max(100, f.height - f.top - f.bottom);
+    let dist = 20;
+    let bounds = { x0: 0, y0: 0, x1: 0, y1: 0 };
+    for (let i = 0; i < 8; i++) {
+      cam.position.copy(target).addScaledVector(dir, dist);
+      cam.lookAt(target);
+      cam.updateMatrixWorld();
+      bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const c of corners) {
+        const p = c.clone().project(cam);
+        const sx = ((p.x + 1) / 2) * f.width;
+        const sy = ((1 - p.y) / 2) * f.height;
+        bounds.x0 = Math.min(bounds.x0, sx);
+        bounds.x1 = Math.max(bounds.x1, sx);
+        bounds.y0 = Math.min(bounds.y0, sy);
+        bounds.y1 = Math.max(bounds.y1, sy);
+      }
+      dist *= Math.max((bounds.x1 - bounds.x0) / availW, (bounds.y1 - bounds.y0) / availH);
+    }
+    // Shift the picture so the board sits in the middle of the free area.
+    const bx = (bounds.x0 + bounds.x1) / 2;
+    const by = (bounds.y0 + bounds.y1) / 2;
+    const ax = f.width / 2;
+    const ay = f.top + availH / 2;
+    cam.setViewOffset(f.width, f.height, bx - ax, by - ay, f.width, f.height);
+    cam.updateProjectionMatrix();
+
+    // Sun shadows cover the level.
+    const span = Math.max(level.cols, level.rows) * 0.8;
+    this.sun.position.set(target.x - 5, 12, target.z + 4);
+    this.sun.target.position.copy(target);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -span;
+    sc.right = sc.top = span;
+    sc.near = 1;
+    sc.far = 40;
+    sc.updateProjectionMatrix();
+  }
+
+  /** Build the level's walls, floor, doors and furniture. */
+  private build(level: Level): void {
+    this.clear();
+    this.def = level.def;
+    const w = this.world;
+    const { cols, rows } = level;
+
+    // Wooden floor inside the outer walls.
+    const floorGeo = shape(`floor${cols}x${rows}`, () => {
+      const g = new THREE.PlaneGeometry(cols - 1, rows - 1);
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * (cols - 1)) / 4, (uv.getY(i) * (rows - 1)) / 4);
+      return g;
+    });
+    const floor = add(w, floorGeo, this.floorMat, cols / 2, 0, rows / 2);
+    floor.rotation.x = -Math.PI / 2;
+    floor.castShadow = false;
+
+    // Walls: thin strips, the same shape the game uses for bumping and sight.
+    const wallSide = mat('#fbf3e4', 0.9);
+    const wallTop = mat('#e2d2b6', 0.9);
+    const wallMats = [wallSide, wallSide, wallTop, wallSide, wallSide, wallSide];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (level.at(c, r) !== '#') continue;
+        for (const [x0, y0, x1, y1] of level.wallRects(c, r)) {
+          const bw = +(x1 - x0).toFixed(3);
+          const bd = +(y1 - y0).toFixed(3);
+          add(w, block(bw, WALL_H, bd), wallMats, x0 + bw / 2, WALL_H / 2, y0 + bd / 2);
+        }
+      }
+    }
+
+    // Exit doors: each run of E tiles in the outer wall is one double door.
+    const done = new Set<string>();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (level.at(c, r) !== 'E' || done.has(`${c},${r}`)) continue;
+        const across = level.at(c + 1, r) === 'E' || (r === 0 || r === rows - 1);
+        let n = 0;
+        while (level.at(c + (across ? n : 0), r + (across ? 0 : n)) === 'E') {
+          done.add(`${c + (across ? n : 0)},${r + (across ? 0 : n)}`);
+          n++;
+        }
+        const width = n + 1 - 0.4; // reaches the neighbouring thin walls
+        if (across) {
+          const x = c + n / 2;
+          const outsideUp = r === 0 || level.at(c, r - 1) === ' ';
+          this.doors.push(new ExitDoor(w, x, r + 0.5, width, outsideUp ? 0 : Math.PI));
+        } else {
+          const z = r + n / 2;
+          const outsideLeft = c === 0 || level.at(c - 1, r) === ' ';
+          this.doors.push(new ExitDoor(w, c + 0.5, z, width, outsideLeft ? Math.PI / 2 : -Math.PI / 2));
+        }
+      }
+    }
+
+    // Furniture.
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const t = level.at(c, r);
+        if (t === 'B') this.bookshelf(level, c, r);
+        else if (t === 'C') this.sofa(level, c, r);
+        else if (t === 'T') this.table(c, r);
+        else if (t === 'P') this.sways.push(pottedPlant(group(w, c + 0.5, 0, r + 0.5)));
+        else if (t === 'H') this.cabinets.push(new Cabinet(w, c, r, level.at(c, r - 1) === '#' ? -0.12 : 0));
+        else if (t === 'r') this.rug(c, r);
+        else if (t === 'p') this.pickup(c, r);
+      }
+    }
+  }
+
+  /** Back to the start of the level (also after being caught). */
+  private reset(game: Game): void {
+    this.level = game.level;
+    for (const c of this.cones) c.dispose();
+    for (const m of [...this.watchers.map((x) => x.root), ...this.cones.flatMap((x) => [x.mesh, x.edge])]) m.removeFromParent();
+    this.watchers = game.watchers.map((w) => new WatcherModel(this.world, w.id));
+    this.cones = game.watchers.map((w) => new Cone(this.world, w, game.level));
+    this.dog.reset();
+  }
+
+  private clear(): void {
+    for (const c of this.cones) c.dispose();
+    this.world.removeFromParent();
+    this.world = new THREE.Group();
+    this.scene.add(this.world);
+    this.watchers = [];
+    this.cones = [];
+    this.doors = [];
+    this.cabinets = [];
+    this.pickups = [];
+    this.sways = [];
+    this.level = null;
+  }
+
+  private animate(game: Game, dt: number): void {
+    const t = game.time;
+    const level = game.level;
+    const dog = game.dog;
+    this.dog.update(dog, game, dt);
+
+    game.watchers.forEach((w, i) => {
+      const catching = game.state === 'caught' && game.catcher === w;
+      this.watchers[i]?.update(w, catching, t, dt);
+      this.cones[i]?.update(w, level, catching);
+    });
+
+    for (const d of this.doors) d.update(dog, game.state === 'won', t, dt);
+
+    for (const cab of this.cabinets) {
+      const { open } = cab.update(dog, dt);
+      // The dog's face peeking out of the cabinet it's hiding in.
+      if (dog.hidden && Math.floor(dog.x) === cab.c && Math.floor(dog.y) === cab.r && open > 0.3) {
+        const h = this.peek.head;
+        h.visible = true;
+        h.position.set(cab.c + 0.5 - 0.12, 0.6, cab.front - 0.12);
+        h.rotation.x = Math.sin(t * 2) * 0.08;
+        const blink = t % 3.1 < 0.12 ? 0.15 : 1;
+        for (const e of this.peek.eyes) e.scale.y = blink;
+        this.peek.hat.visible = dog.hasPlant;
+      }
+    }
+
+    for (const p of this.pickups) {
+      p.obj.visible = p.glow.visible = level.at(p.c, p.r) === 'p';
+      p.obj.position.y = 0.08 + Math.abs(Math.sin(t * 3)) * 0.12;
+      p.obj.rotation.y = t * 1.5;
+    }
+    this.sways.forEach((s, i) => (s.rotation.z = Math.sin(t * 1.2 + i) * 0.04));
+  }
+
+  // --- Furniture builders ---------------------------------------------------------
+
+  /** A group in tile (c, r), turned to face away from the nearest wall, and pushed back towards it. */
+  private placed(level: Level, c: number, r: number, push: number): THREE.Group {
+    const g = group(this.world, c + 0.5, 0, r + 0.5);
+    if (level.at(c, r - 1) === '#') {
+      g.position.z -= push;
+    } else if (level.at(c, r + 1) === '#') {
+      g.position.z += push;
+      g.rotation.y = Math.PI;
+    } else if (level.at(c - 1, r) === '#') {
+      g.position.x -= push;
+      g.rotation.y = Math.PI / 2;
+    } else if (level.at(c + 1, r) === '#') {
+      g.position.x += push;
+      g.rotation.y = -Math.PI / 2;
+    }
+    return g;
+  }
+
+  private bookshelf(level: Level, c: number, r: number): void {
+    const g = this.placed(level, c, r, 0.22);
+    add(g, box(0.9, 1.25, 0.44), mat('#8a5a34'), 0, 0.625, 0);
+    const books = ['#e8557a', '#4f86ec', '#ffd166', '#2fae86', '#8d63d6'];
+    for (let shelf = 0; shelf < 2; shelf++) {
+      add(g, block(0.76, 0.5, 0.3), mat('#5e3a1f'), 0, 0.37 + shelf * 0.55, 0.08);
+      for (let i = 0; i < 5; i++) {
+        const h = 0.36 + ((i * 7 + shelf) % 3) * 0.04;
+        add(g, box(0.12, h, 0.26, 0.02), mat(books[(i + shelf * 2) % 5], 0.6), -0.28 + i * 0.14, 0.14 + shelf * 0.55 + h / 2, 0.1);
+      }
+    }
+  }
+
+  private sofa(level: Level, c: number, r: number): void {
+    const g = this.placed(level, c, r, 0.05);
+    const blue = mat('#6c8cf0', 0.9);
+    add(g, box(0.92, 0.32, 0.8, 0.1), blue, 0, 0.2, 0);
+    add(g, box(0.92, 0.52, 0.22, 0.1), blue, 0, 0.42, -0.3);
+    add(g, box(0.18, 0.44, 0.8, 0.08), blue, -0.38, 0.3, 0);
+    add(g, box(0.18, 0.44, 0.8, 0.08), blue, 0.38, 0.3, 0);
+    add(g, box(0.28, 0.26, 0.1, 0.05), mat('#ffd166', 0.9), -0.12, 0.5, -0.15).rotation.z = 0.15;
+  }
+
+  private table(c: number, r: number): void {
+    const g = group(this.world, c + 0.5, 0, r + 0.5);
+    add(g, cyl(0.42, 0.42, 0.07), mat('#c98b52', 0.6), 0, 0.52, 0);
+    for (const [x, z] of [
+      [0.25, 0.25],
+      [-0.25, 0.25],
+      [0.25, -0.25],
+      [-0.25, -0.25],
+    ]) {
+      add(g, cyl(0.04, 0.035, 0.5), mat('#9c6534'), x, 0.25, z);
+    }
+    add(g, cyl(0.07, 0.055, 0.14), mat('#4f86ec', 0.4), 0.14, 0.62, 0.06);
+    add(g, cyl(0.16, 0.1, 0.06), mat('#ffffff', 0.4), -0.1, 0.59, -0.06);
+    add(g, ball(0.06), mat('#ff8a3d', 0.6), -0.13, 0.65, -0.05);
+    add(g, ball(0.055), mat('#e63b3b', 0.6), -0.04, 0.65, -0.1);
+  }
+
+  private rug(c: number, r: number): void {
+    const g = group(this.world, c + 0.5, 0, r + 0.5);
+    const outer = add(g, cyl(0.62, 0.62, 0.02), mat('#e8557a', 1), 0, 0.01, 0);
+    outer.scale.set(1.5, 1, 1);
+    outer.castShadow = false;
+    const inner = add(g, cyl(0.42, 0.42, 0.022), mat('#ffd166', 1), 0, 0.012, 0);
+    inner.scale.set(1.5, 1, 1);
+    inner.castShadow = false;
+  }
+
+  private pickup(c: number, r: number): void {
+    const base = group(this.world, c + 0.5, 0, r + 0.5);
+    // A glowing ring on the floor so it stands out.
+    const glow = add(base, shape('glow', () => new THREE.RingGeometry(0.3, 0.42, 40)), new THREE.MeshBasicMaterial({ color: '#fff6b0', transparent: true, opacity: 0.8, toneMapped: false }), 0, 0.03, 0);
+    glow.rotation.x = -Math.PI / 2;
+    glow.castShadow = false;
+    const obj = group(base);
+    obj.scale.setScalar(0.55);
+    pottedPlant(obj);
+    this.pickups.push({ c, r, obj, glow });
+  }
+}

@@ -1,6 +1,6 @@
 // Offline support. Pages: network first (so updates show up), cached copy
 // when offline. Built assets have hashed names, so they're cached forever.
-const CACHE = 'dog-escape-v2';
+const CACHE = 'dog-escape-v3';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));

@@ -11,7 +11,11 @@
     "check": "vite build --ssr scripts/check-levels.ts --outDir node_modules/.cache/check --emptyOutDir --logLevel warn && node node_modules/.cache/check/check-levels.js"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

@@ -68,6 +68,28 @@ function solve(index: number, allowPlant: boolean): State | null {
   return null;
 }
 
+/**
+ * Standing still at the start must always be safe, so the player has time to
+ * look and plan. Checks a ring around the dog (a bit wider than the dog) over
+ * two minutes of watcher movement. Returns the first time the start is seen.
+ */
+function startSeenAt(index: number): number | null {
+  const level = new Level(LEVELS[index]);
+  const watchers = level.def.watchers.map((w, i) => new Watcher(w, i));
+  const { x, y } = level.start;
+  const pts: [number, number][] = [[x, y]];
+  for (let a = 0; a < 8; a++) pts.push([x + Math.cos((a * Math.PI) / 4) * 0.45, y + Math.sin((a * Math.PI) / 4) * 0.45]);
+  const dt = 1 / 30;
+  for (let t = 0; t < 120; t += dt) {
+    for (const w of watchers) {
+      w.update(dt);
+      if (Math.hypot(w.x - x, w.y - y) < 1.2) return t;
+      if (pts.some(([px, py]) => w.inView(level, px, py))) return t;
+    }
+  }
+  return null;
+}
+
 let failed = false;
 LEVELS.forEach((def, i) => {
   const usesPlant = def.map.some((row) => row.includes('p'));
@@ -76,6 +98,12 @@ LEVELS.forEach((def, i) => {
   if (!win) {
     failed = true;
     console.log(line + 'NOT BEATABLE');
+    return;
+  }
+  const seenAt = startSeenAt(i);
+  if (seenAt !== null) {
+    failed = true;
+    console.log(line + `START NOT SAFE (seen after ${seenAt.toFixed(1)} s)`);
     return;
   }
   let note = `beatable in ${win.t.toFixed(1)} s`;

@@ -3,7 +3,7 @@
 Sneak out of the house and get to the park! A top-down stealth puzzle game for the browser,
 made for **Safari on iPad** and sized for small kids (big tiles, big buttons, a forgiving spot timer).
 It also works on desktop and phones.
-Plain TypeScript and a 2D canvas, built with Vite.
+TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fallback when WebGL is missing), built with Vite.
 
 ## How to play
 
@@ -21,7 +21,8 @@ Levels live in [src/levels.ts](src/levels.ts): a tile map plus a list of watcher
 Watchers can stand still, look around, spin, or walk back and forth along a path.
 
 `npm run check` proves every level can be beaten. It searches through space and time against the
-real watcher code, and says which levels need the plant disguise.
+real watcher code, and says which levels need the plant disguise. It also checks that standing
+still on the start spot is always safe, so players have time to look around and plan.
 
 ## Develop
 

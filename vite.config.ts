@@ -4,4 +4,6 @@ import { defineConfig } from 'vite';
 // regardless of the repository name.
 export default defineConfig({
   base: './',
+  // Three.js makes one ~600 kB file (160 kB gzipped); fine for a game.
+  build: { chunkSizeWarningLimit: 800 },
 });

@@ -37,6 +37,7 @@ body {
   inset: 0;
 }
 
+#scene,
 #game {
   position: fixed;
   inset: 0;

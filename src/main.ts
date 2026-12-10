@@ -2,7 +2,9 @@ import './style.css';
 import { Sound } from './audio';
 import { Game } from './game';
 import { LEVELS } from './levels';
+import { drawOverlay } from './overlay';
 import { render, type View } from './render';
+import { Scene3D } from './render3d';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -25,6 +27,14 @@ function save(key: string, value: string): void {
 // --- Setup -------------------------------------------------------------------
 const canvas = $<HTMLCanvasElement>('game');
 const ctx = canvas.getContext('2d')!;
+// The 3D view, drawn underneath; the flat 2D view if WebGL isn't available.
+let scene3d: Scene3D | null = null;
+try {
+  scene3d = new Scene3D($<HTMLCanvasElement>('scene'));
+} catch (err) {
+  console.warn('No WebGL, using the flat view', err);
+  $('scene').remove();
+}
 const sound = new Sound();
 sound.muted = load('muted') === '1';
 /** Highest level the player may pick (0-based). */
@@ -307,13 +317,19 @@ function layout(): void {
 let last = performance.now();
 function frame(now: number): void {
   // Clamp so a hitch (or a return from the background) can't skip through walls.
-  const dt = Math.min((now - last) / 1000, 0.05);
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.05));
   last = now;
 
   game.update(dt);
-  layout();
   view.stick = stick;
-  render(ctx, game, view);
+  if (scene3d) {
+    const top = Math.max(90, pauseBtn.getBoundingClientRect().bottom + 12);
+    scene3d.render(game, { width: view.width, height: view.height, dpr: view.dpr, top, bottom: 84, side: 12 }, dt);
+    drawOverlay(ctx, game, view, (x, h, y) => scene3d!.project(x, h, y));
+  } else {
+    layout();
+    render(ctx, game, view);
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
