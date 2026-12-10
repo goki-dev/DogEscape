@@ -126,28 +126,42 @@ const BEAGLE = {
   tan: '#d08a45',
   white: '#fffaf2',
   saddle: '#2e2622',
-  ear: '#8a4f22',
+  ear: '#a9662c',
 };
+
+/** Bounce from small up to full size, with a little overshoot. */
+function popScale(age: number): number {
+  return 1 - Math.exp(-age * 7) * Math.cos(age * 16) * 0.6;
+}
 
 function beagleHead(parent: THREE.Object3D): { head: THREE.Group; ears: THREE.Group[]; hat: THREE.Group; eyes: THREE.Mesh[] } {
   const head = group(parent);
   const tan = mat(BEAGLE.tan, 0.8);
   const white = mat(BEAGLE.white, 0.8);
   const shiny = mat('#141010', 0.15);
-  add(head, ball(0.22), tan).scale.set(1, 0.95, 0.95);
-  add(head, ball(0.07), white, 0.15, 0.07, 0).scale.set(0.8, 2.2, 0.9);
-  add(head, ball(0.13), white, 0.2, -0.07, 0).scale.set(1.15, 0.8, 1);
-  add(head, ball(0.05), shiny, 0.345, -0.03, 0);
+  // A domed tan head with a white stripe up the forehead.
+  add(head, ball(0.21), tan).scale.set(1.05, 0.97, 0.92);
+  add(head, ball(0.065), white, 0.15, 0.04, 0).scale.set(0.75, 2, 0.85);
+  // A long, square, white muzzle with soft jowls and a big black nose.
+  const muzzle = add(head, pill(0.105, 0.14), white, 0.22, -0.06, 0);
+  muzzle.rotation.z = Math.PI / 2;
+  muzzle.scale.set(0.9, 1, 1.05);
+  for (const s of [-1, 1]) add(head, ball(0.065), white, 0.26, -0.115, s * 0.055).scale.set(1.2, 0.75, 1);
+  add(head, ball(0.058), shiny, 0.39, -0.035, 0).scale.set(0.8, 0.8, 1.15);
   const eyes: THREE.Mesh[] = [];
   const ears: THREE.Group[] = [];
   for (const s of [-1, 1]) {
-    const eye = add(head, ball(0.052), shiny, 0.165, 0.06, s * 0.11);
-    add(eye, ball(0.017), mat('#ffffff', 0.2), 0.035, 0.022, s * 0.008);
+    // Soft brown eyes with a sparkle.
+    const eye = add(head, ball(0.052), mat('#3a2010', 0.15), 0.155, 0.05, s * 0.105);
+    add(eye, ball(0.026), shiny, 0.03, 0, s * 0.006);
+    add(eye, ball(0.017), mat('#ffffff', 0.2), 0.038, 0.022, s * 0.01);
     eyes.push(eye);
-    const ear = group(head, -0.02, 0.1, s * 0.2);
-    const flap = add(ear, ball(0.12), mat(BEAGLE.ear, 0.85), 0, -0.18, 0);
-    flap.scale.set(0.7, 1.6, 0.3);
-    ear.rotation.x = s * 0.22;
+    // Long, wide, floppy ears hanging down past the jaw: the beagle look.
+    const ear = group(head, -0.04, 0.06, s * 0.19);
+    const earMat = mat(BEAGLE.ear, 0.9);
+    add(ear, ball(0.11), earMat, 0, -0.1, 0).scale.set(0.85, 1.4, 0.26);
+    add(ear, ball(0.15), earMat, 0.01, -0.26, 0).scale.set(0.95, 1.1, 0.24);
+    ear.rotation.x = -s * 0.16; // bottoms swing out a little from the cheeks
     ears.push(ear);
   }
   // A little leaf hat: shows the dog is carrying the plant disguise.
@@ -187,6 +201,66 @@ function pottedPlant(parent: THREE.Object3D): THREE.Group {
   return leaves;
 }
 
+/** A puff of smoke: soft white clouds that burst out, swell and fade. */
+class Poof {
+  private readonly root: THREE.Group;
+  private readonly puffs: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; vel: THREE.Vector3; size: number }[] = [];
+  private age = 99;
+  private static readonly TIME = 0.75;
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+    this.root.visible = false;
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.MeshStandardMaterial({
+        color: '#f7f4ee',
+        emissive: '#ffffff',
+        emissiveIntensity: 0.3,
+        roughness: 1,
+        transparent: true,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(ball(0.16), m);
+      this.root.add(mesh);
+      this.puffs.push({ mesh, mat: m, vel: new THREE.Vector3(), size: 1 });
+    }
+  }
+
+  fire(x: number, z: number): void {
+    this.age = 0;
+    this.root.visible = true;
+    this.root.position.set(x, 0, z);
+    this.puffs.forEach((p, i) => {
+      const a = (i / this.puffs.length) * Math.PI * 2 + Math.random() * 0.6;
+      // The first few stay in the middle and hide the swap; the rest burst outwards.
+      const centre = i < 6;
+      const out = centre ? 0.15 + Math.random() * 0.2 : 0.9 + Math.random() * 0.9;
+      p.mesh.position.set(Math.cos(a) * 0.12, 0.2 + Math.random() * 0.6, Math.sin(a) * 0.12);
+      p.vel.set(Math.cos(a) * out, 0.3 + Math.random() * 0.9, Math.sin(a) * out);
+      p.size = centre ? 2.4 + Math.random() * 0.8 : 1.1 + Math.random() * 0.9;
+    });
+    this.update(0);
+  }
+
+  update(dt: number): void {
+    if (!this.root.visible) return;
+    this.age += dt;
+    const k = this.age / Poof.TIME;
+    if (k >= 1) {
+      this.root.visible = false;
+      return;
+    }
+    // A cartoon cloud: the puffs burst out big, then shrink away as they drift.
+    const grow = k < 0.18 ? 0.35 + 0.65 * Math.sin((k / 0.18) * (Math.PI / 2)) : 1 - Math.pow((k - 0.18) / 0.82, 1.6);
+    for (const p of this.puffs) {
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.vel.multiplyScalar(Math.exp(-4 * dt));
+      p.mesh.scale.setScalar(Math.max(0.001, p.size * grow));
+      p.mat.opacity = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+    }
+  }
+}
+
 class DogModel {
   readonly root: THREE.Group;
   private readonly body: THREE.Group;
@@ -200,6 +274,9 @@ class DogModel {
   private readonly plantLeaves: THREE.Group;
   private readonly plantTail: THREE.Group;
   private heading = 0.5;
+  private readonly poof: Poof;
+  private wasPlant = false;
+  private popAge = 99; // seconds since the last poof
 
   constructor(parent: THREE.Object3D) {
     this.root = group(parent);
@@ -252,10 +329,13 @@ class DogModel {
     add(pt, pill(0.05, 0.2), tan, 0, 0.12, 0);
     add(pt, ball(0.065), white, 0, 0.26, 0);
     this.plant.visible = false;
+    this.poof = new Poof(parent);
   }
 
   reset(): void {
     this.heading = 0.6; // facing down and right, towards the camera
+    this.wasPlant = false;
+    this.popAge = 99;
   }
 
   update(dog: Dog, game: Game, dt: number): void {
@@ -282,19 +362,29 @@ class DogModel {
     for (const e of this.eyes) e.scale.y = blink;
     this.hat.visible = dog.hasPlant;
 
-    // Turning into a plant: the dog shrinks away and the plant grows.
-    const d = dog.hidden ? 0 : dog.disguise;
-    this.plant.visible = d > 0;
-    this.body.visible = d < 1;
-    if (d > 0) {
-      this.plant.scale.setScalar(0.3 + 0.7 * d);
-      this.body.scale.setScalar(DOG_SCALE * (1 - 0.6 * d));
-      this.plant.rotation.y = (1 - d) * 3;
+    // Turning into a plant: the dog wiggles, then poof! a cloud of smoke and it's a plant.
+    // Poof back again when it moves.
+    const isPlant = !dog.hidden && dog.disguise >= 1;
+    if (isPlant !== this.wasPlant) {
+      this.wasPlant = isPlant;
+      this.popAge = 0;
+      this.poof.fire(dog.x, dog.y);
+    }
+    this.popAge += dt;
+    this.poof.update(dt);
+    const pop = popScale(this.popAge);
+    this.plant.visible = isPlant;
+    this.body.visible = !isPlant;
+    if (isPlant) {
+      this.plant.scale.setScalar(pop);
       this.plantLeaves.rotation.z = Math.sin(t * 1.6) * 0.05;
-      this.plantTail.visible = d >= 1;
       this.plantTail.rotation.x = Math.sin(t * 5) * 0.35;
+      this.body.rotation.x = 0;
     } else {
-      this.body.scale.setScalar(DOG_SCALE);
+      this.body.scale.setScalar(DOG_SCALE * pop);
+      // Getting ready to poof: a wiggle that gets stronger.
+      const d = dog.hidden ? 0 : dog.disguise;
+      this.body.rotation.x = d > 0 ? Math.sin(t * 45) * 0.1 * d : 0;
     }
   }
 }
