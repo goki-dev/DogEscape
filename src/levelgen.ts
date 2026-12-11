@@ -57,13 +57,13 @@ function generate(index: number): LevelDef {
     const d = spent < 500 ? depth : spent < 1300 ? Math.floor(depth * 0.6) : Math.floor(depth * 0.3);
     const def = build(seeded(index * 7919 + attempt * 104729 + 17), d, index, depth);
     if (startSeenAt(def, 40) !== null) continue;
-    if (!solve(def, true, 2000, 30)) continue;
+    if (!solve(def, true, 2000, 50)) continue;
     return def;
   }
   // Still nothing: a calm house, with quick grown-ups all the same.
   for (let attempt = 0; attempt < 40; attempt++) {
     const def = build(seeded(index * 31 + attempt * 7 + 5), 0, index, depth);
-    if (startSeenAt(def, 40) === null && solve(def, true, 2000, 30)) return def;
+    if (startSeenAt(def, 40) === null && solve(def, true, 2000, 50)) return def;
   }
   // Very unlikely: replay a hand-made level from the second half instead.
   const base = LEVELS[LEVELS.length / 2 + (index % (LEVELS.length / 2))];

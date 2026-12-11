@@ -1025,6 +1025,87 @@ class Switch {
   }
 }
 
+// --- Outer space, all round the island ------------------------------------------------
+const SPACE = '#0b0e26';
+
+class Space {
+  readonly root: THREE.Group;
+  private readonly twinkle: THREE.PointsMaterial;
+  private readonly planets: THREE.Object3D[] = [];
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+    // Stars on a big ball round the island: lots of dim ones and some bright twinkling ones.
+    let seed = 12345;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const stars = (n: number, size: number, color: string) => {
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        const u = rand() * 2 - 1;
+        const a = rand() * Math.PI * 2;
+        const k = Math.sqrt(1 - u * u);
+        pos.set([Math.cos(a) * k * 150, u * 150, Math.sin(a) * k * 150], i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const m = new THREE.PointsMaterial({ color, size, sizeAttenuation: false, transparent: true, depthWrite: false, toneMapped: false });
+      const p = new THREE.Points(g, m);
+      p.frustumCulled = false;
+      this.root.add(p);
+      return m;
+    };
+    stars(2500, 1.6, '#c9d2ff');
+    stars(400, 2.6, '#fff6d8');
+    this.twinkle = stars(150, 3.4, '#ffffff');
+    // A soft purple and blue haze in two places, like faraway nebulas.
+    for (const [x, y, z, col, r] of [
+      [-70, -60, 40, '#7a4ad8', 40],
+      [80, -70, -30, '#2f7ad8', 46],
+    ] as [number, number, number, string, number][]) {
+      const glow = add(this.root, ball(1), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false }), x, y, z);
+      glow.scale.setScalar(r);
+      glow.castShadow = glow.receiveShadow = false;
+    }
+    // Planets below the island: a big one with a ring, a little red one and a cratered moon.
+    const ringed = group(this.root, -45, -30, 15);
+    add(ringed, ball(9), mat('#e8a65c', 0.8));
+    add(ringed, ball(9.05), new THREE.MeshStandardMaterial({ color: '#c97a3a', roughness: 0.8, transparent: true, opacity: 0.35 })).scale.set(1, 0.3, 1);
+    const ring = add(ringed, shape('planetRing', () => new THREE.RingGeometry(12, 17, 64)), new THREE.MeshStandardMaterial({ color: '#f2d6a2', roughness: 0.7, side: THREE.DoubleSide, transparent: true, opacity: 0.8 }));
+    ring.rotation.x = -Math.PI / 2 + 0.35;
+    ringed.rotation.z = 0.3;
+    const red = group(this.root, 50, -24, -18);
+    add(red, ball(4), mat('#d8574a', 0.85));
+    add(red, ball(1.2), mat('#ffffff', 0.9), 2.2, 2.4, 2).scale.set(1, 0.4, 1); // an ice cap
+    const moon = group(this.root, 32, -40, 40);
+    add(moon, ball(5), mat('#c8cbd6', 0.95));
+    for (const [cx, cy, cz, cr] of [
+      [3, 2.5, 2.6, 1],
+      [-1.5, 3.8, 2.9, 0.7],
+      [1, -1, 4.8, 0.9],
+    ]) {
+      add(moon, ball(cr), mat('#a3a7b5', 0.95), cx, cy, cz).scale.set(1, 1, 0.4);
+    }
+    this.planets.push(ringed, red, moon);
+    this.root.traverse((o) => {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+  }
+
+  /** Keep the island in the middle of it all. */
+  centre(x: number, z: number): void {
+    this.root.position.set(x, 0, z);
+  }
+
+  update(t: number): void {
+    this.twinkle.opacity = 0.55 + Math.sin(t * 2.3) * 0.3;
+    this.planets.forEach((p, i) => (p.rotation.y = t * (0.03 + i * 0.02)));
+  }
+}
+
 // --- The scene --------------------------------------------------------------------
 export class Scene3D {
   readonly canvas: HTMLCanvasElement;
@@ -1033,6 +1114,9 @@ export class Scene3D {
   private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
   private readonly sun: THREE.DirectionalLight;
   private readonly grassMat: THREE.MeshStandardMaterial;
+  /** The garden is a floating island, out in space. */
+  private island = new THREE.Group();
+  private readonly space: Space;
   private readonly scenery: Scenery;
   private world = new THREE.Group();
   private def: LevelDef | null = null;
@@ -1072,7 +1156,7 @@ export class Scene3D {
     r.toneMappingExposure = 1.05;
     r.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.scene.background = new THREE.Color('#8fcf6b');
+    this.scene.background = new THREE.Color(SPACE);
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5));
     this.sun = new THREE.DirectionalLight('#fff1dc', 2.3);
     this.sun.castShadow = true;
@@ -1082,9 +1166,7 @@ export class Scene3D {
     this.scene.add(this.sun, this.sun.target);
 
     this.grassMat = new THREE.MeshStandardMaterial({ color: '#8fcf6b', roughness: 1 });
-    const grass = add(this.scene, new THREE.PlaneGeometry(200, 200), this.grassMat, 0, -0.02, 0);
-    grass.rotation.x = -Math.PI / 2;
-    grass.castShadow = false;
+    this.space = new Space(this.scene);
 
     this.scenery = new Scenery(this.scene);
     this.scene.add(this.world);
@@ -1108,6 +1190,7 @@ export class Scene3D {
         this.build(game.level, houseStyle(game.levelIndex));
         const theme = themeFor(game.levelIndex);
         this.applyTheme(theme);
+        this.buildIsland(game.level.cols, game.level.rows);
         this.scenery.build(game.level, game.levelIndex, theme);
       }
       if (game.level !== this.level) this.reset(game);
@@ -1161,7 +1244,56 @@ export class Scene3D {
   private applyTheme(theme: Theme): void {
     const grass = grassColour(theme);
     this.grassMat.color.copy(grass);
-    this.scene.background = grass.clone();
+  }
+
+  /**
+   * The island the house and garden stand on: a grassy top with a rounded outline, soil round
+   * the edge, and rock underneath that tapers away into space.
+   */
+  private buildIsland(cols: number, rows: number): void {
+    this.island.removeFromParent();
+    this.island.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.island = group(this.scene);
+    // Big enough for the garden, the street and the trees round it.
+    const x0 = -20;
+    const x1 = cols + 20;
+    const z0 = -10.5;
+    const z1 = rows + 9.5;
+    const layers: [number, number, THREE.Material | THREE.Material[]][] = [
+      // [how far in from the edge, thickness, material]
+      [0, 0.7, [this.grassMat, mat('#8a5a34', 1)]],
+      [0.4, 1.4, mat('#6e4a2e', 1)],
+      [2.2, 1.6, mat('#5d5650', 0.95)],
+      [5, 2, mat('#4a4550', 0.95)],
+      [9, 2.6, mat('#3b3742', 0.95)],
+    ];
+    let top = -0.02;
+    for (const [inset, h, m] of layers) {
+      const ax = x0 + inset;
+      const bx = x1 - inset;
+      const az = z0 + inset;
+      const bz = z1 - inset;
+      if (bx - ax < 2 || bz - az < 2) break;
+      const r = Math.min(4, (bx - ax) / 3, (bz - az) / 3);
+      // The outline in x and -z, so it faces up once turned flat.
+      const s = new THREE.Shape();
+      s.moveTo(ax + r, -bz);
+      s.lineTo(bx - r, -bz);
+      s.quadraticCurveTo(bx, -bz, bx, -bz + r);
+      s.lineTo(bx, -az - r);
+      s.quadraticCurveTo(bx, -az, bx - r, -az);
+      s.lineTo(ax + r, -az);
+      s.quadraticCurveTo(ax, -az, ax, -az - r);
+      s.lineTo(ax, -bz + r);
+      s.quadraticCurveTo(ax, -bz, ax + r, -bz);
+      const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 6 });
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, top - h, 0);
+      const mesh = add(this.island, g, m);
+      mesh.castShadow = false;
+      top -= h;
+    }
+    this.space.centre(cols / 2, rows / 2);
   }
 
   /** Screen position of a point `h` tiles above the floor at game position (x, y). */
@@ -1417,6 +1549,7 @@ export class Scene3D {
     }
     this.sways.forEach((s, i) => (s.rotation.z = Math.sin(t * 1.2 + i) * 0.04));
     this.scenery.update(t, dt);
+    this.space.update(t);
 
     // Box stacks: when one is knocked over, it vanishes in a puff of dust (its boxes become loose props).
     for (const s of this.stacks) {

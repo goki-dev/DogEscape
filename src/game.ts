@@ -3,7 +3,9 @@ import { LEVELS, type LevelDef, type WatcherDef } from './levels';
 
 // --- Tuning -------------------------------------------------------------------
 export const DOG_R = 0.32; // dog radius, in tiles
-const DOG_SPEED = 3; // tiles per second
+/** Everyone moves at this share of their old speed: calmer, easier to follow. */
+export const MOVE_SCALE = 0.6;
+const DOG_SPEED = 3 * MOVE_SCALE; // tiles per second
 const SPOT_TIME = 0.6; // seconds in view before a watcher grabs you (forgiving, for small kids)
 const CALM_RATE = 1.5; // how fast suspicion fades once out of view
 const DISGUISE_TIME = 0.5; // seconds standing still to become a plant
@@ -266,7 +268,7 @@ export class Watcher {
     this.y = def.at[1] + 0.5;
     this.range = def.range ?? DEFAULT_RANGE;
     this.fov = def.fov ?? DEFAULT_FOV;
-    this.speed = def.speed ?? 1.3;
+    this.speed = (def.speed ?? 1.3) * MOVE_SCALE;
     this.turnSpeed = def.turnSpeed ?? 180;
     this.spin = def.spin ?? 0;
     this.face = def.face ?? def.looks?.[0]?.angle ?? 0;
@@ -321,7 +323,7 @@ export class Watcher {
         this.x += (dx / dist) * stepLen;
         this.y += (dy / dist) * stepLen;
         this.walking = true;
-        this.step += dt * 9;
+        this.step += dt * 9 * MOVE_SCALE;
       }
     }
     if (done) {
@@ -828,7 +830,7 @@ export class Game {
       dog.face = Math.atan2(this.moveY, this.moveX) / DEG;
       if (Math.abs(this.moveX) > 0.15) dog.right = this.moveX > 0;
       dog.still = 0;
-      dog.step += dt * 14 * speed;
+      dog.step += dt * 14 * MOVE_SCALE * speed;
       dog.wag += dt * 10;
       if (dog.disguise > 0) dog.disguise = 0;
     } else {
