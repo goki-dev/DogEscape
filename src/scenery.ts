@@ -7,7 +7,7 @@
  * Then it starts over, and from level 16 it sometimes rains.
  */
 import * as THREE from 'three';
-import { add, ball, block, box, cyl, gold, group, mat, pill, shape } from './kit3d';
+import { add, ball, block, box, cyl, group, mat, pill, shape } from './kit3d';
 import type { Level } from './game';
 
 export type TimeOfDay = 'morning' | 'afternoon' | 'evening';
@@ -140,10 +140,6 @@ export class Scenery {
       }
     }
 
-    // The neighbourhood: a picket fence round the garden, buildings next door and across the
-    // walkway, and trees further out, so the garden never just stops at the edge of the screen.
-    this.neighbourhood(cols, bottom, night);
-
     // Places on the lawn: above the house beside the walkway, below it, or on the narrow
     // lawns either side. The last number is how far it may wander from there.
     const lawn = (): [number, number, number] => {
@@ -211,7 +207,7 @@ export class Scenery {
       for (let x = doorX - 1.5 + (row % 2 ? W / 2 : 0); x < doorX + 1.5; x += W) bricks.push([x, z]);
     }
     for (let z = -3.1, row = 0; z > -4.8; z -= H, row++) {
-      for (let x = -18 + (row % 2 ? W / 2 : 0); x < cols + 18; x += W) bricks.push([x, z]);
+      for (let x = -9 + (row % 2 ? W / 2 : 0); x < cols + 9; x += W) bricks.push([x, z]);
     }
     const mesh = new THREE.InstancedMesh(block(W - 0.03, 0.04, H - 0.03), new THREE.MeshStandardMaterial({ roughness: 0.9 }), bricks.length);
     const m = new THREE.Matrix4();
@@ -223,134 +219,6 @@ export class Scenery {
     });
     mesh.receiveShadow = true;
     this.root.add(mesh);
-  }
-
-  // --- Next door ---------------------------------------------------------------------
-
-  private neighbourhood(cols: number, bottom: number, night: boolean): void {
-    // Picket fences down both sides of the garden.
-    for (const x of [-2.4, cols + 2.4]) this.fence(x, -2.6, bottom + 1.7);
-    // Buildings next door, facing the house, and a row across the walkway facing the camera.
-    for (const side of [-1, 1]) {
-      const x = side < 0 ? -4.7 : cols + 4.7;
-      for (let z = -2 + this.rand() * 0.5; z < bottom + 3; ) {
-        const b = this.pickBuilding();
-        // Along the side the building's front runs down the screen, so its width is along z.
-        this.building(b, x, z + b.w / 2, side < 0 ? Math.PI / 2 : -Math.PI / 2, night);
-        z += b.w + 0.6 + this.rand() * 0.8;
-      }
-    }
-    for (let x = -17 + this.rand(); x < cols + 17; ) {
-      const b = this.pickBuilding();
-      this.building(b, x + b.w / 2, -5.6 - b.d / 2, 0, night);
-      x += b.w + 0.5 + this.rand() * 0.9;
-    }
-    // Trees further out on both sides, and beyond the hedge at the bottom.
-    for (const side of [-1, 1]) {
-      for (let z = -1.5 + this.rand(); z < bottom + 5; z += 1.6 + this.rand() * 1.2) {
-        const x = side < 0 ? -8 - this.rand() * 3 : cols + 8 + this.rand() * 3;
-        if (this.rand() < 0.7) this.tree(x, z);
-        else this.bush(x, z, 1.1);
-      }
-    }
-    for (let x = -3 + this.rand(); x < cols + 3; x += 1.8 + this.rand() * 1.4) this.tree(x, bottom + 4 + this.rand() * 1.2);
-  }
-
-  private fence(x: number, z0: number, z1: number): void {
-    const n = Math.floor((z1 - z0) / 0.3);
-    const pickets = new THREE.InstancedMesh(block(0.06, 0.45, 0.12), mat('#fffaf0', 0.8), n);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < n; i++) {
-      m.makeTranslation(x, 0.22, z0 + i * 0.3);
-      pickets.setMatrixAt(i, m);
-    }
-    this.root.add(noShadow(pickets));
-    for (const y of [0.14, 0.34]) noShadow(add(this.root, block(0.04, 0.05, z1 - z0), mat('#fffaf0', 0.8), x, y, (z0 + z1) / 2));
-  }
-
-  private pickBuilding(): { kind: Building; w: number; d: number } {
-    const k = this.rand();
-    const kind: Building = k < 0.3 ? 'house' : k < 0.45 ? 'shed' : k < 0.6 ? 'garage' : k < 0.72 ? 'greenhouse' : k < 0.86 ? 'shop' : 'doghouse';
-    const [w, d] = BUILDING_SIZE[kind];
-    return { kind, w, d };
-  }
-
-  /** A building of this kind, with the middle of its front at (x, z) offset back by half its depth. */
-  private building(b: { kind: Building; w: number; d: number }, x: number, z: number, facing: number, night: boolean): void {
-    const g = group(this.root, x, 0, z);
-    g.rotation.y = facing;
-    const { w, d } = b;
-    const pick = <T>(xs: T[]) => xs[Math.floor(this.rand() * xs.length)];
-    const glass = night
-      ? new THREE.MeshBasicMaterial({ color: this.rand() < 0.75 ? '#ffd98a' : '#4a5670', toneMapped: false })
-      : mat('#bfe3ff', 0.2, 0.1);
-    const front = d / 2 + 0.01;
-    const win = (wx: number, wy: number, ww = 0.4, wh = 0.38) => {
-      add(g, block(ww + 0.08, wh + 0.08, 0.03), mat('#ffffff', 0.6), wx, wy, front);
-      add(g, block(ww, wh, 0.04), glass, wx, wy, front + 0.005);
-    };
-    const door = (dx: number, col: string, h = 0.8) => {
-      add(g, block(0.46, h, 0.05), mat(col, 0.6), dx, h / 2, front);
-      add(g, ball(0.03), gold(), dx + 0.15, h / 2, front + 0.04);
-    };
-    if (b.kind === 'house' || b.kind === 'shop') {
-      const two = b.kind === 'shop';
-      const h = two ? 2.1 : 1.3;
-      add(g, box(w, h, d, 0.05), mat(pick(['#f6c8a8', '#c9e4f6', '#f8e7a0', '#d8f0c8', '#f2c6d6', '#e8e0d4']), 0.85), 0, h / 2, 0);
-      add(g, roof(w + 0.3, d + 0.3, two ? 0.5 : 0.9), mat(pick(['#c0523b', '#5b6b80', '#7a4a2a', '#3f6e9c', '#8a3b5c']), 0.7), 0, h, 0);
-      add(g, block(0.24, 0.5, 0.24), mat('#9c4a36', 0.9), w * 0.28, h + 0.55, -d * 0.15); // chimney
-      if (two) {
-        // A little shop: big window, striped awning, and flats upstairs.
-        door(-w * 0.3, '#3f6e9c', 0.85);
-        win(w * 0.15, 0.55, 1.1, 0.6);
-        const stripes = ['#e63b3b', '#ffffff'];
-        for (let i = 0; i < 6; i++) {
-          const s = add(g, block(w / 6, 0.03, 0.5), mat(stripes[i % 2], 0.7), -w / 2 + (i + 0.5) * (w / 6), 1.12, front + 0.2);
-          s.rotation.x = 0.35;
-        }
-        for (const wx of [-w * 0.28, 0, w * 0.28]) win(wx, 1.6, 0.36, 0.42);
-      } else {
-        door(0, pick(['#e63b3b', '#2fbf5b', '#4f86ec', '#ffd23f']));
-        for (const wx of [-w * 0.3, w * 0.3]) win(wx, 0.7);
-        add(g, block(0.8, 0.03, 0.4), mat('#b8c0c8', 0.9), 0, 0.015, front + 0.2); // doorstep
-      }
-    } else if (b.kind === 'shed') {
-      add(g, box(w, 0.95, d, 0.03), mat(pick(['#9c6534', '#6f8f5a', '#7a8fa8']), 0.9), 0, 0.475, 0);
-      const r = add(g, block(w + 0.2, 0.06, d + 0.25), mat('#4a5566', 0.7), 0, 1.02, 0);
-      r.rotation.x = -0.2; // a sloping roof
-      door(0, '#7a4a2a', 0.72);
-      add(g, block(0.4, 0.02, 0.02), mat('#5a3a22', 0.8), 0, 0.36, front + 0.03).rotation.z = 0.9;
-    } else if (b.kind === 'garage') {
-      add(g, box(w, 1.05, d, 0.03), mat(pick(['#e8e0d4', '#d9d4ee', '#f6c8a8']), 0.85), 0, 0.525, 0);
-      add(g, block(w + 0.15, 0.1, d + 0.15), mat('#5b6b80', 0.7), 0, 1.1, 0);
-      // The roll-up door, in slats.
-      for (let i = 0; i < 6; i++) add(g, block(w * 0.72, 0.12, 0.04), mat(i % 2 ? '#c9d2dc' : '#b4c0cc', 0.5, 0.2), 0, 0.08 + i * 0.13, front);
-      add(g, block(w * 0.8, 0.03, 0.7), mat('#9aa3ab', 0.95), 0, 0.012, front + 0.35); // driveway
-    } else if (b.kind === 'greenhouse') {
-      const pane = new THREE.MeshStandardMaterial({ color: '#d8f4ff', transparent: true, opacity: 0.35, roughness: 0.1 });
-      add(g, block(w, 0.12, d), mat('#b8c0c8', 0.9), 0, 0.06, 0);
-      add(g, block(w, 0.75, d), pane, 0, 0.5, 0).castShadow = false;
-      add(g, roof(w, d, 0.45), pane, 0, 0.87, 0).castShadow = false;
-      for (const fx of [-w / 2, 0, w / 2]) add(g, block(0.04, 0.8, 0.04), mat('#ffffff', 0.5), fx, 0.47, front - 0.01);
-      for (let i = 0; i < 4; i++) {
-        const px = -w / 2 + 0.3 + i * ((w - 0.6) / 3);
-        add(g, cyl(0.1, 0.08, 0.14), mat('#d0703c', 0.7), px, 0.19, 0);
-        add(g, ball(0.13), mat(i % 2 ? '#4cb85a' : '#3f9e4a', 0.8), px, 0.35, 0);
-        if (i % 2) add(g, ball(0.05), mat(pick(['#e63b3b', '#ffd23f', '#ff5fa2']), 0.5), px + 0.05, 0.45, 0.06);
-      }
-    } else {
-      // A doghouse, with a bone outside and a name board.
-      add(g, box(w, 0.55, d, 0.03), mat(pick(['#e63b3b', '#4f86ec', '#ffd23f', '#2fbf5b']), 0.7), 0, 0.275, 0);
-      add(g, roof(w + 0.15, d + 0.15, 0.35), mat('#7a4a2a', 0.8), 0, 0.55, 0);
-      const hole = add(g, cyl(0.17, 0.17, 0.03), mat('#2a1d14', 1), 0, 0.22, front);
-      hole.rotation.x = Math.PI / 2;
-      add(g, block(0.34, 0.2, 0.03), mat('#2a1d14', 1), 0, 0.11, front);
-      const bone = group(g, 0.2, 0.04, front + 0.3);
-      bone.rotation.y = 0.6;
-      add(bone, cyl(0.025, 0.025, 0.22), mat('#fffaf2', 0.6)).rotation.z = Math.PI / 2;
-      for (const s of [-1, 1]) for (const t of [-1, 1]) add(bone, ball(0.035), mat('#fffaf2', 0.6), s * 0.11, 0, t * 0.03);
-    }
-    noShadow(g);
   }
 
   private planter(x: number, z: number, side: number): void {
@@ -739,27 +607,4 @@ export class Scenery {
       }
     });
   }
-}
-
-type Building = 'house' | 'shed' | 'garage' | 'greenhouse' | 'shop' | 'doghouse';
-/** How wide (along the front) and deep each kind of building is. */
-const BUILDING_SIZE: Record<Building, [number, number]> = {
-  house: [2.6, 2.2],
-  shed: [1.4, 1.2],
-  garage: [2, 2.2],
-  greenhouse: [2, 1.4],
-  shop: [2.4, 2],
-  doghouse: [0.8, 0.8],
-};
-
-/** A pitched roof: a triangular prism `w` wide and `d` deep, `h` tall, sitting on y = 0. */
-function roof(w: number, d: number, h: number): THREE.BufferGeometry {
-  return shape(`roof${w},${d},${h}`, () => {
-    const s = new THREE.Shape([new THREE.Vector2(-d / 2, 0), new THREE.Vector2(d / 2, 0), new THREE.Vector2(0, h)]);
-    const g = new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false });
-    g.translate(0, 0, -w / 2);
-    g.rotateY(Math.PI / 2);
-    g.computeVertexNormals();
-    return g;
-  });
 }

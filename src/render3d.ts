@@ -36,61 +36,21 @@ export interface ScreenPoint {
 }
 
 // --- Textures --------------------------------------------------------------------
-/** A floor texture: 512 pixels across covers 4 tiles. */
-type FloorKind = 'planks' | 'darkPlanks' | 'greyPlanks' | 'checker' | 'terracotta' | 'carpet';
-
-function floorTexture(kind: FloorKind): THREE.Texture {
+function plankTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const g = c.getContext('2d')!;
-  if (kind === 'planks' || kind === 'darkPlanks' || kind === 'greyPlanks') {
-    // Rows of boards of different lengths, in light honey, darker walnut or whitewashed grey.
-    const [dr, dg, db, base, edge] =
-      kind === 'planks' ? [0, 38, 95, 228, 'rgba(120, 75, 35, 0.35)'] : kind === 'darkPlanks' ? [0, 52, 92, 190, 'rgba(70, 40, 20, 0.45)'] : [0, 6, 14, 222, 'rgba(90, 90, 100, 0.3)'];
-    for (let row = 0; row < 8; row++) {
-      let x = -((row * 97) % 200);
-      while (x < 512) {
-        const len = 160 + ((row * 31 + x) % 90);
-        const shade = (base as number) + ((row * 13 + x) % 20);
-        g.fillStyle = `rgb(${shade - (dr as number)}, ${shade - (dg as number)}, ${shade - (db as number)})`;
-        g.fillRect(x, row * 64, len, 64);
-        g.strokeStyle = edge as string;
-        g.lineWidth = 3;
-        g.strokeRect(x, row * 64, len, 64);
-        x += len;
-      }
-    }
-  } else if (kind === 'checker' || kind === 'terracotta') {
-    // Square tiles, half a floor tile each: black-and-cream kitchen checks or warm clay tiles.
-    for (let r = 0; r < 8; r++) {
-      for (let q = 0; q < 8; q++) {
-        if (kind === 'checker') g.fillStyle = (r + q) % 2 ? '#e9e2d2' : '#a9b6c2';
-        else {
-          const s = ((r * 7 + q * 13) % 5) * 6;
-          g.fillStyle = `rgb(${214 - s}, ${132 - s}, ${92 - s})`;
-        }
-        g.fillRect(q * 64, r * 64, 64, 64);
-      }
-    }
-    g.strokeStyle = kind === 'checker' ? 'rgba(255, 255, 255, 0.6)' : 'rgba(250, 230, 205, 0.7)';
-    g.lineWidth = 4;
-    for (let i = 0; i <= 8; i++) {
-      g.beginPath();
-      g.moveTo(i * 64, 0);
-      g.lineTo(i * 64, 512);
-      g.moveTo(0, i * 64);
-      g.lineTo(512, i * 64);
-      g.stroke();
-    }
-  } else {
-    // Soft carpet: a flat colour with little flecks.
-    g.fillStyle = '#c7b3d9';
-    g.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 3000; i++) {
-      const x = (i * 197) % 512;
-      const y = (i * 331 + Math.floor(i / 7) * 17) % 512;
-      g.fillStyle = i % 2 ? 'rgba(255, 255, 255, 0.12)' : 'rgba(90, 60, 120, 0.1)';
-      g.fillRect(x, y, 3, 3);
+  for (let row = 0; row < 8; row++) {
+    let x = -((row * 97) % 200);
+    while (x < 512) {
+      const len = 160 + ((row * 31 + x) % 90);
+      const shade = 228 + ((row * 13 + x) % 20);
+      g.fillStyle = `rgb(${shade}, ${shade - 38}, ${shade - 95})`;
+      g.fillRect(x, row * 64, len, 64);
+      g.strokeStyle = 'rgba(120, 75, 35, 0.35)';
+      g.lineWidth = 3;
+      g.strokeRect(x, row * 64, len, 64);
+      x += len;
     }
   }
   const t = new THREE.CanvasTexture(c);
@@ -98,39 +58,6 @@ function floorTexture(kind: FloorKind): THREE.Texture {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 8;
   return t;
-}
-
-/**
- * Every house has its own paint and floor, so the levels don't all look alike. The colours stay
- * soft, so the red view cones and the dog always stand out.
- */
-interface HouseStyle {
-  wall: string;
-  wallTop: string;
-  floor: FloorKind;
-}
-const HOUSE_STYLES: HouseStyle[] = [
-  { wall: '#fbf3e4', wallTop: '#e2d2b6', floor: 'planks' }, // the classic: cream and honey wood
-  { wall: '#e3f4ea', wallTop: '#a9d3b9', floor: 'checker' }, // mint kitchen
-  { wall: '#e6eefb', wallTop: '#aebfdc', floor: 'greyPlanks' }, // sky blue
-  { wall: '#fbe7e4', wallTop: '#e2b3aa', floor: 'darkPlanks' }, // blush pink
-  { wall: '#fdf4cf', wallTop: '#e3cc85', floor: 'terracotta' }, // butter yellow
-  { wall: '#efe7f8', wallTop: '#c3b1dc', floor: 'carpet' }, // lavender
-  { wall: '#f4ece2', wallTop: '#c9a98a', floor: 'darkPlanks' }, // cocoa
-  { wall: '#e8f3f6', wallTop: '#9fc8d2', floor: 'terracotta' }, // seaside
-];
-const floorMats = new Map<FloorKind, THREE.MeshStandardMaterial>();
-function floorMat(kind: FloorKind): THREE.MeshStandardMaterial {
-  let m = floorMats.get(kind);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ map: floorTexture(kind), roughness: kind === 'checker' || kind === 'terracotta' ? 0.45 : kind === 'carpet' ? 1 : 0.6 });
-    floorMats.set(kind, m);
-  }
-  return m;
-}
-/** The style for level number `index`: the first level is the classic one, and neighbours differ. */
-export function houseStyle(index: number): HouseStyle {
-  return HOUSE_STYLES[(index * 3) % HOUSE_STYLES.length];
 }
 
 // --- Models ------------------------------------------------------------------------
@@ -1034,6 +961,7 @@ export class Scene3D {
   private readonly sun: THREE.DirectionalLight;
   private readonly grassMat: THREE.MeshStandardMaterial;
   private readonly scenery: Scenery;
+  private readonly floorMat: THREE.MeshStandardMaterial;
   private world = new THREE.Group();
   private def: LevelDef | null = null;
   private level: Level | null = null;
@@ -1086,6 +1014,7 @@ export class Scene3D {
     grass.rotation.x = -Math.PI / 2;
     grass.castShadow = false;
 
+    this.floorMat = new THREE.MeshStandardMaterial({ map: plankTexture(), roughness: 0.6 });
     this.scenery = new Scenery(this.scene);
     this.scene.add(this.world);
     this.dog = new DogModel(this.scene);
@@ -1105,7 +1034,7 @@ export class Scene3D {
     this.peek.head.visible = false;
     if (playing) {
       if (game.level.def !== this.def) {
-        this.build(game.level, houseStyle(game.levelIndex));
+        this.build(game.level);
         const theme = themeFor(game.levelIndex);
         this.applyTheme(theme);
         this.scenery.build(game.level, game.levelIndex, theme);
@@ -1242,7 +1171,7 @@ export class Scene3D {
   }
 
   /** Build the level's walls, floor, doors and furniture. */
-  private build(level: Level, style: HouseStyle): void {
+  private build(level: Level): void {
     this.clear();
     this.def = level.def;
     const w = this.world;
@@ -1255,13 +1184,13 @@ export class Scene3D {
       for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * (cols - 1)) / 4, (uv.getY(i) * (rows - 1)) / 4);
       return g;
     });
-    const floor = add(w, floorGeo, floorMat(style.floor), cols / 2, 0, rows / 2);
+    const floor = add(w, floorGeo, this.floorMat, cols / 2, 0, rows / 2);
     floor.rotation.x = -Math.PI / 2;
     floor.castShadow = false;
 
     // Walls: thin strips, the same shape the game uses for bumping and sight.
-    const wallSide = mat(style.wall, 0.9);
-    const wallTop = mat(style.wallTop, 0.9);
+    const wallSide = mat('#fbf3e4', 0.9);
+    const wallTop = mat('#e2d2b6', 0.9);
     const wallMats = [wallSide, wallSide, wallTop, wallSide, wallSide, wallSide];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {

@@ -83,13 +83,11 @@ function build(rand: () => number, depth: number, index: number, paceDepth = dep
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
 
-  // Rooms from top (the exit) to bottom (the start). The house grows slowly: two rooms, then
-  // three from level 29 (more would make the house too small to see on a tablet, and the camera
-  // would pull back far enough to show the edge of the garden). Rooms start short and only
-  // gradually get taller; after that the rooms fill up with more traps instead.
-  const traps = depth >= 8 ? 3 : 2;
-  const tall = Math.min(0.5, depth * 0.025);
-  const heights = Array.from({ length: traps }, () => (rand() < tall ? 4 : 3));
+  // Rooms from top (the exit) to bottom (the start). More rooms the further you go.
+  // Two rooms, then three from level 25 (more would make the house too small to see on a tablet);
+  // after that the rooms fill up with more traps instead.
+  const traps = depth >= 4 ? 3 : 2;
+  const heights = Array.from({ length: traps }, () => int(3, 4));
   const rows: string[][] = [];
   const wallRow = () => Array.from({ length: COLS }, () => '#');
   const roomRow = () => Array.from({ length: COLS }, (_, c) => (c === 0 || c === COLS - 1 ? '#' : '.'));
