@@ -68,7 +68,7 @@ export const LEVELS: LevelDef[] = [
   },
   {
     name: 'Reading time',
-    hint: "Stay out of the red light. Go when they look at their book!",
+    hint: "Stay out of the red light. Go when the plush looks away!",
     map: [
       '#####EEE#####',
       '#B.........B#',
@@ -378,7 +378,7 @@ export const LEVELS: LevelDef[] = [
   },
   {
     name: 'Night patrol',
-    hint: 'Two grown-ups walking about. Hide and wait!',
+    hint: 'Two plushies walking about. Hide and wait!',
     map: [
       '#####EEE#####',
       '#B.........B#',
@@ -400,7 +400,7 @@ export const LEVELS: LevelDef[] = [
   },
   {
     name: 'The big escape',
-    hint: 'Boxes, lasers and grown-ups. You can do it!',
+    hint: 'Boxes, lasers and plushies. You can do it!',
     map: [
       '#####FFF#####',
       '#B.........B#',

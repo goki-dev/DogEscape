@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { add, ball, block, box, cyl, ease, gold, group, mat, pill, shape, wrapRad } from './kit3d';
 import { isWall, LASER_DIRS, WALL_HALF, type Crate, type Dog, type Game, type Level, type Prop, type Watcher } from './game';
 import type { LevelDef } from './levels';
+import { buildPlush, furFor } from './plush';
 import { grassColour, Scenery, themeFor, type Theme } from './scenery';
 
 const DEG = Math.PI / 180;
@@ -361,60 +362,41 @@ class DogModel {
   }
 }
 
-const SHIRTS = ['#e8557a', '#4f86ec', '#8d63d6', '#2fae86'];
-const HAIR = ['#4a2c1a', '#e3b04b', '#1f1f2b', '#b5522c'];
-
+/** A watcher: a tall plush toy (see plush.ts). It faces +x here, like everything else. */
 class WatcherModel {
   readonly root: THREE.Group;
-  private readonly legs: THREE.Group[] = [];
-  private readonly arms: THREE.Group[] = [];
+  private readonly legs: THREE.Group[];
+  private readonly arms: THREE.Group[];
   private readonly head: THREE.Group;
   private grab = 0;
 
-  constructor(parent: THREE.Object3D, id: number) {
+  /** `seed`: picks the fur colour, so each watcher in each level keeps its own. */
+  constructor(parent: THREE.Object3D, seed: number) {
     this.root = group(parent);
-    const g = group(this.root);
-    g.scale.setScalar(WATCHER_SCALE);
-    const skin = mat('#f2c59b', 0.7);
-    const shirt = mat(SHIRTS[id % SHIRTS.length], 0.8);
-    const hair = mat(HAIR[id % HAIR.length], 0.9);
-    const pants = mat('#34416b', 0.8);
-
-    for (const s of [-1, 1]) {
-      const leg = group(g, 0, 0.6, s * 0.12);
-      add(leg, pill(0.1, 0.42), pants, 0, -0.3, 0);
-      add(leg, box(0.24, 0.1, 0.15, 0.04), mat('#2a2a2a', 0.6), 0.05, -0.55, 0);
-      this.legs.push(leg);
-    }
-    add(g, pill(0.24, 0.35), shirt, 0, 0.93, 0);
-    for (const s of [-1, 1]) {
-      const arm = group(g, 0.02, 1.13, s * 0.31);
-      add(arm, pill(0.075, 0.36), shirt, 0, -0.22, 0);
-      add(arm, ball(0.08), skin, 0, -0.48, 0);
-      arm.rotation.x = s * 0.12;
-      this.arms.push(arm);
-    }
-    this.head = group(g, 0, 1.45, 0);
-    add(this.head, ball(0.23), skin);
-    const cap = add(this.head, shape('hair', () => new THREE.SphereGeometry(0.245, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.55)), hair, -0.02, 0.02, 0);
-    cap.rotation.z = 0.35;
-    add(this.head, ball(0.12), hair, -0.2, -0.03, 0);
-    for (const s of [-1, 1]) add(this.head, ball(0.032), mat('#1b1412', 0.3), 0.21, 0.02, s * 0.08);
-    add(this.head, ball(0.035), skin, 0.23, -0.03, 0);
+    const turn = group(this.root);
+    turn.rotation.y = Math.PI / 2; // built facing +z; turn it to face +x
+    // About as tall as the people were, and chunkier sideways so it reads well from the camera up above.
+    turn.scale.set(WATCHER_SCALE * 1.5, WATCHER_SCALE * 0.8, WATCHER_SCALE * 1.5);
+    const p = buildPlush(turn, furFor(seed), seed);
+    this.legs = p.legs;
+    this.arms = p.arms;
+    this.head = p.head;
   }
 
   update(w: Watcher, catching: boolean, t: number, dt: number): void {
     this.root.position.set(w.x, 0, w.y);
     this.root.rotation.y = -w.face * DEG;
     const swing = w.walking ? Math.sin(w.step) * 0.5 : 0;
-    this.legs[0].rotation.z = swing;
-    this.legs[1].rotation.z = -swing;
-    // Reach out to grab the dog.
+    this.legs[0].rotation.x = swing;
+    this.legs[1].rotation.x = -swing;
+    // Long floppy arms: swing while walking, dangle and sway while standing, reach out to grab the dog.
     this.grab = ease(this.grab, catching ? 1 : 0, 12, dt);
-    this.arms[0].rotation.z = -swing * 0.6 + this.grab * 1.35;
-    this.arms[1].rotation.z = swing * 0.6 + this.grab * 1.35;
+    const sway = w.walking ? 0 : Math.sin(t * 1.1 + w.id) * 0.06;
+    this.arms[0].rotation.x = -swing * 0.7 + sway - this.grab * 1.4;
+    this.arms[1].rotation.x = swing * 0.7 - sway - this.grab * 1.4;
     // Lean in a little while suspicious.
-    this.head.rotation.z = -w.suspicion * 0.25 + (w.walking ? 0 : Math.sin(t * 1.3 + w.id) * 0.03);
+    this.head.rotation.x = w.suspicion * 0.25;
+    this.head.rotation.z = w.walking ? 0 : Math.sin(t * 1.3 + w.id) * 0.04;
   }
 }
 
@@ -1238,7 +1220,7 @@ export class Scene3D {
     this.level = game.level;
     for (const c of this.cones) c.dispose();
     for (const m of [...this.watchers.map((x) => x.root), ...this.cones.flatMap((x) => [x.mesh, x.edge])]) m.removeFromParent();
-    this.watchers = game.watchers.map((w) => new WatcherModel(this.world, w.id));
+    this.watchers = game.watchers.map((w) => new WatcherModel(this.world, game.levelIndex * 31 + w.id));
     this.cones = game.watchers.map((w) => new Cone(this.world, w, game.level));
     for (const m of [...this.crates, ...this.props]) m.root.removeFromParent();
     this.crates = game.crates.map(() => new CrateModel(this.world));
