@@ -2,11 +2,11 @@
 // Stricter than the game (no grace period before being spotted), so a level
 // it can solve can be beaten in the game. Used by `npm run check` and to
 // test the endless random levels before they're played.
-import { DOG_R, Level, MOVE_SCALE, Watcher } from './game';
+import { DOG_R, Level, Watcher } from './game';
 import type { LevelDef } from './levels';
 
-const STEP = 0.34 / MOVE_SCALE; // seconds per tile at the dog's speed, with a little to spare
-const MAX_TIME = 150;
+const STEP = 0.34; // seconds per tile at the dog's speed (3 tiles per second)
+const MAX_TIME = 90;
 const STILL_STEPS = Math.ceil(0.5 / STEP); // steps standing still to become a plant
 // Metal crates (M), box stacks (X) and switches change as the dog plays, so they are part of each
 // state: where the crates are, which stacks are knocked over, and which switches have been pressed
