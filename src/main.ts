@@ -223,9 +223,14 @@ for (const b of resetBtns) {
   });
 }
 $('btn-pause').addEventListener('click', pause);
+// The restart button opens the pause menu, which has "Restart level" under Resume.
 $('btn-restart').addEventListener('click', () => {
   sound.unlock();
-  if (game.state === 'playing' || game.state === 'caught') game.restart();
+  pause();
+});
+$('btn-pause-restart').addEventListener('click', () => {
+  resume();
+  game.restart();
 });
 $('btn-resume').addEventListener('click', resume);
 $('btn-pause-levels').addEventListener('click', () => openLevels('pause'));
