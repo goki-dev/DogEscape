@@ -167,19 +167,36 @@ function beagleHead(parent: THREE.Object3D): { head: THREE.Group; ears: THREE.Gr
     ear.rotation.x = -s * 0.16; // bottoms swing out a little from the cheeks
     ears.push(ear);
   }
-  // A little leaf hat: shows the dog is carrying the plant disguise.
-  const hat = group(head, -0.02, 0.2, 0);
-  for (const [x, z, rz, ry] of [
-    [0.04, 0.04, -0.5, 0.4],
-    [-0.05, -0.03, 0.5, -0.5],
-    [0, 0, 0, 1.3],
-  ]) {
-    const leaf = add(hat, ball(0.09), mat(ry > 1 ? '#5cc26a' : '#3fa34d', 0.6), x, 0.06, z);
-    leaf.scale.set(0.5, 1.2, 0.25);
-    leaf.rotation.set(0, ry, rz);
+  // A flower crown: big leaves and bright flowers, so it's plain the dog is carrying the plant disguise.
+  const hat = group(head, -0.02, 0.17, 0);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const leaf = add(hat, ball(0.12), mat(i % 2 ? '#5cc26a' : '#3fa34d', 0.6), Math.cos(a) * 0.07, 0.08, Math.sin(a) * 0.07);
+    leaf.scale.set(0.45, 1.25, 0.22);
+    leaf.rotation.set(Math.sin(a) * 0.6, -a, -Math.cos(a) * 0.6);
+  }
+  for (const [x, y, z, col] of [
+    [0.05, 0.2, 0.08, '#ff5fa2'],
+    [-0.06, 0.22, -0.06, '#ffd23f'],
+    [0.02, 0.27, -0.02, '#b77bff'],
+  ] as [number, number, number, string][]) {
+    flower(hat, col, x, y, z, 1.1);
   }
   hat.visible = false;
   return { head, ears, hat, eyes };
+}
+
+/** A little flower: petals round a yellow middle, facing up. */
+function flower(parent: THREE.Object3D, color: string, x: number, y: number, z: number, size = 1): THREE.Group {
+  const f = group(parent, x, y, z);
+  f.scale.setScalar(size);
+  const petal = mat(color, 0.45);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    add(f, ball(0.05), petal, Math.cos(a) * 0.055, 0, Math.sin(a) * 0.055).scale.set(1, 0.45, 1);
+  }
+  add(f, ball(0.035), mat('#ffe14a', 0.4), 0, 0.015, 0);
+  return f;
 }
 
 /** A potted plant. Returns the leaves so they can sway. */
@@ -858,7 +875,7 @@ export class Scene3D {
   private cones: Cone[] = [];
   private doors: ExitDoor[] = [];
   private cabinets: Cabinet[] = [];
-  private pickups: { c: number; r: number; obj: THREE.Group; glow: THREE.Mesh }[] = [];
+  private pickups: { c: number; r: number; obj: THREE.Group; glow: THREE.Mesh; beacon: THREE.Mesh; sparkles: THREE.Mesh[] }[] = [];
   private sways: THREE.Group[] = [];
   private stacks: { c: number; r: number; obj: THREE.Group; up: boolean; poof: Poof }[] = [];
   private crates: CrateModel[] = [];
@@ -1128,9 +1145,21 @@ export class Scene3D {
     }
 
     for (const p of this.pickups) {
-      p.obj.visible = p.glow.visible = level.at(p.c, p.r) === 'p';
-      p.obj.position.y = 0.08 + Math.abs(Math.sin(t * 3)) * 0.12;
+      const here = level.at(p.c, p.r) === 'p';
+      p.obj.visible = p.glow.visible = p.beacon.visible = here;
+      p.obj.position.y = 0.08 + Math.abs(Math.sin(t * 3)) * 0.15;
       p.obj.rotation.y = t * 1.5;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 4);
+      p.glow.scale.setScalar(1 + pulse * 0.35);
+      (p.beacon.material as THREE.MeshBasicMaterial).opacity = 0.12 + pulse * 0.2;
+      // Sparkles twirling up round it.
+      p.sparkles.forEach((s, i) => {
+        s.visible = here;
+        const k = (t * 0.6 + i / p.sparkles.length) % 1;
+        const a = t * 3 + (i * Math.PI * 2) / p.sparkles.length;
+        s.position.set(Math.cos(a) * 0.45, 0.2 + k * 1.6, Math.sin(a) * 0.45);
+        s.scale.setScalar(Math.sin(k * Math.PI) * 1.3);
+      });
     }
     this.sways.forEach((s, i) => (s.rotation.z = Math.sin(t * 1.2 + i) * 0.04));
 
@@ -1243,9 +1272,28 @@ export class Scene3D {
     const glow = add(base, shape('glow', () => new THREE.RingGeometry(0.3, 0.42, 40)), new THREE.MeshBasicMaterial({ color: '#fff6b0', transparent: true, opacity: 0.8, toneMapped: false }), 0, 0.03, 0);
     glow.rotation.x = -Math.PI / 2;
     glow.castShadow = false;
+    // A flowering plant (the plain pot plants have no flowers), under a shining golden beacon.
     const obj = group(base);
-    obj.scale.setScalar(0.55);
+    obj.scale.setScalar(0.85);
     pottedPlant(obj);
-    this.pickups.push({ c, r, obj, glow });
+    for (const [x, y, z, col] of [
+      [0, 1.02, 0, '#ff5fa2'],
+      [-0.2, 0.78, 0.12, '#ffd23f'],
+      [0.2, 0.82, -0.06, '#b77bff'],
+      [0.1, 0.72, 0.22, '#ff5fa2'],
+      [-0.08, 0.75, -0.22, '#ff8a3d'],
+    ] as [number, number, number, string][]) {
+      flower(obj, col, x, y, z, 1.8);
+    }
+    const beamMat = new THREE.MeshBasicMaterial({ color: '#fff3a0', transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false });
+    const beacon = add(base, cyl(0.3, 0.42, 2.4), beamMat, 0, 1.2, 0);
+    beacon.castShadow = beacon.receiveShadow = false;
+    beacon.renderOrder = 2;
+    const sparkles = Array.from({ length: 4 }, () => {
+      const s = add(base, ball(0.045), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), 0, 0.5, 0);
+      s.castShadow = false;
+      return s;
+    });
+    this.pickups.push({ c, r, obj, glow, beacon, sparkles });
   }
 }

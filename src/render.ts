@@ -472,6 +472,15 @@ function cabinet(ctx: CanvasRenderingContext2D, c: number, r: number, inside: bo
   ctx.restore();
 }
 
+/** A little flower: petals round a yellow middle. */
+function blossom(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string): void {
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * TAU;
+    ring(ctx, x + Math.cos(a) * s * 0.8, y + Math.sin(a) * s * 0.8, s * 0.6, color);
+  }
+  ring(ctx, x, y, s * 0.5, '#ffe14a');
+}
+
 function pickup(ctx: CanvasRenderingContext2D, c: number, r: number, time: number): void {
   const x = c + 0.5;
   const y = r + 0.8 - Math.abs(Math.sin(time * 3)) * 0.12;
@@ -481,6 +490,10 @@ function pickup(ctx: CanvasRenderingContext2D, c: number, r: number, time: numbe
   ctx.arc(x, r + 0.5, pulse, 0, TAU);
   ctx.fill();
   sidePlant(ctx, x, y, 0.62, Math.sin(time * 3) * 0.15);
+  // Flowers, so it doesn't look like the plain pot plants.
+  blossom(ctx, x - 0.12, y - 0.5, 0.07, '#ff5fa2');
+  blossom(ctx, x + 0.13, y - 0.46, 0.07, '#b77bff');
+  blossom(ctx, x, y - 0.62, 0.07, '#ffd23f');
   for (let i = 0; i < 3; i++) {
     const a = time * 2 + (i * TAU) / 3;
     star(ctx, x + Math.cos(a) * 0.48, r + 0.45 + Math.sin(a) * 0.42, 0.09);
@@ -728,6 +741,9 @@ function drawDog(ctx: CanvasRenderingContext2D, dog: Dog, time: number): void {
       ctx.stroke();
       ctx.restore();
     }
+    // And flowers on top.
+    blossom(ctx, -0.12, -0.42, 0.07, '#ff5fa2');
+    blossom(ctx, 0.08, -0.46, 0.07, '#ffd23f');
   }
   ctx.restore();
   ctx.restore();

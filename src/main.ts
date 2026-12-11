@@ -43,10 +43,18 @@ let unlocked = Math.max(0, Number(load('unlocked')) || 0);
 
 // Endless levels (after the hand-made ones) are made in a background worker, one level ahead.
 const asked = new Set<number>();
+/** A level the player asked for that the worker is still making. */
+let waiting: number | null = null;
 let worker: Worker | null = null;
 try {
   worker = new Worker(new URL('./genworker.ts', import.meta.url), { type: 'module' });
-  worker.onmessage = (e: MessageEvent<{ index: number; def: LevelDef }>) => rememberLevel(e.data.index, e.data.def);
+  worker.onmessage = (e: MessageEvent<{ index: number; def: LevelDef }>) => {
+    rememberLevel(e.data.index, e.data.def);
+    if (waiting === e.data.index) {
+      waiting = null;
+      play(e.data.index);
+    }
+  };
 } catch {
   // No workers: levels are made when they're needed instead.
 }
@@ -75,6 +83,23 @@ function show(name: Screen | null): void {
 
 function play(index: number): void {
   sound.unlock();
+  // Still being made in the background: wait for it rather than freeze the page making it here.
+  if (worker && asked.has(index) && !levelReady(index)) {
+    waiting = index;
+    for (const id of ['btn-next', 'btn-play']) {
+      const b = $<HTMLButtonElement>(id);
+      b.dataset.text ??= b.textContent ?? '';
+      b.textContent = 'Building a house…';
+      b.disabled = true;
+    }
+    return;
+  }
+  for (const id of ['btn-next', 'btn-play']) {
+    const b = $<HTMLButtonElement>(id);
+    if (b.dataset.text !== undefined) b.textContent = b.dataset.text;
+    delete b.dataset.text;
+    b.disabled = false;
+  }
   game.load(index, levelDef(index));
   show(null);
   prepare(index + 1);

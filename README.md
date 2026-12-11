@@ -11,7 +11,7 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
 - Reach the **green door** to finish the level.
 - Stay out of the yellow **view cones**. If someone sees you for a moment, you're caught and the level restarts.
 - **Cabinets**: walk in and nobody can see you.
-- **Plant disguise**: pick up the little plant, then stand still to turn into a pot plant.
+- **Plant disguise**: pick up the little flowering plant under the golden light (the dog gets a flower crown), then stand still to turn into a pot plant.
   Watchers ignore you even when you're right in front of them, until you move.
 - **Toys and travel boxes** lie about the floor. They do nothing, but they bounce, roll and squeak when anyone walks into them.
 - **Box stacks** hide you from the grown-ups. Run into one and it topples over into loose boxes, so it can't hide you any more.
@@ -32,7 +32,8 @@ still on the start spot is always safe, so players have time to look around and 
 The solver itself is [src/solver.ts](src/solver.ts).
 
 After level 20 the levels never end: each one is a random house from [src/levelgen.ts](src/levelgen.ts),
-with watchers, lasers and box stacks picked at random, getting bigger and trickier as you go.
+with watchers, lasers and box stacks picked at random. Every level is a little harder: a third room from
+level 25, more rooms with two traps, and grown-ups who walk, turn and spin faster (up to 1.6 times as fast).
 The same level number always makes the same house. Before a house is played, the game runs the solver on it,
 so every one can be beaten. The next house is made in a background worker while you play the current one.
 

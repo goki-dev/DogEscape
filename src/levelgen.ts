@@ -53,11 +53,17 @@ function generate(index: number): LevelDef {
   for (let attempt = 0; attempt < 80; attempt++) {
     const spent = performance.now() - t0;
     if (spent > 2500) break;
-    const d = spent < 400 ? depth : spent < 1000 ? Math.min(depth, 5) : 0;
-    const def = build(seeded(index * 7919 + attempt * 104729 + 17), d, index);
+    // If it's slow going, try a less crowded house (the grown-ups stay just as quick).
+    const d = spent < 500 ? depth : spent < 1300 ? Math.floor(depth * 0.6) : Math.floor(depth * 0.3);
+    const def = build(seeded(index * 7919 + attempt * 104729 + 17), d, index, depth);
     if (startSeenAt(def, 40) !== null) continue;
-    if (!solve(def, true, 1200, 45)) continue;
+    if (!solve(def, true, 2000, 30)) continue;
     return def;
+  }
+  // Still nothing: a calm house, with quick grown-ups all the same.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const def = build(seeded(index * 31 + attempt * 7 + 5), 0, index, depth);
+    if (startSeenAt(def, 40) === null && solve(def, true, 2000, 30)) return def;
   }
   // Very unlikely: replay a hand-made level from the second half instead.
   const base = LEVELS[LEVELS.length / 2 + (index % (LEVELS.length / 2))];
@@ -69,12 +75,18 @@ const ROOM = ['kitchen', 'hallway', 'attic', 'basement', 'playroom', 'garage', '
 
 type Trap = 'look' | 'spin' | 'patrol' | 'laser' | 'stacks';
 
-function build(rand: () => number, depth: number, index: number): LevelDef {
+/**
+ * One random house. `depth` (levels past the hand-made ones) sets how many traps;
+ * `pace` sets how quick the grown-ups are. Both creep up a little every level.
+ */
+function build(rand: () => number, depth: number, index: number, paceDepth = depth): LevelDef {
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
 
   // Rooms from top (the exit) to bottom (the start). More rooms the further you go.
-  const traps = 2 + Math.min(1, Math.floor(depth / 4));
+  // Two rooms, then three from level 25 (more would make the house too small to see on a tablet);
+  // after that the rooms fill up with more traps instead.
+  const traps = depth >= 4 ? 3 : 2;
   const heights = Array.from({ length: traps }, () => int(3, 4));
   const rows: string[][] = [];
   const wallRow = () => Array.from({ length: COLS }, () => '#');
@@ -128,7 +140,7 @@ function build(rand: () => number, depth: number, index: number): LevelDef {
     const rowFree = (r: number) => Array.from({ length: COLS - 2 }, (_, k) => k + 1).every((c) => free(c, r));
     if (trap === 'laser') {
       // A beam along the room's top row, right under the doorway out, and a crate below it to push up.
-      if (h < 3 || lasers >= 2 || !rowFree(top)) return false;
+      if (h < 3 || lasers >= (depth >= 10 ? 3 : 2) || !rowFree(top)) return false;
       const left = rand() < 0.5;
       const cc = left ? int(1, 4) : int(8, 11);
       if (!free(cc, top + 1) || !free(cc, top + 2) || nearDoor(cc, top + 2)) return false;
@@ -195,7 +207,8 @@ function build(rand: () => number, depth: number, index: number): LevelDef {
 
   rooms.forEach((room, i) => {
     // Later on, some rooms get two traps.
-    const count = depth >= 6 && rand() < 0.35 ? 2 : 1;
+    // More and more rooms get two traps.
+    const count = depth >= 3 && rand() < Math.min(0.75, 0.1 + depth * 0.04) ? 2 : 1;
     const used = new Set<Trap>();
     for (let k = 0; k < count; k++) {
       // Try a few kinds until one fits in this room.
@@ -229,6 +242,17 @@ function build(rand: () => number, depth: number, index: number): LevelDef {
   for (let n = int(3, 6); n > 0; n--) {
     const s = freeSpot(1, startTop + 1);
     if (s) rows[s[1]][s[0]] = rand() < 0.6 ? 'o' : 'x';
+  }
+
+  // Quicker grown-ups every level: they walk, turn and spin faster (up to 1.6 times as fast).
+  const pace = 1 + Math.min(0.6, paceDepth * 0.025);
+  for (const w of watchers) {
+    if (w.path) {
+      w.speed = 1.3 * pace;
+      w.wait = (w.wait ?? 1) / pace;
+    }
+    if (w.spin) w.spin *= pace;
+    if (w.looks) w.turnSpeed = (w.turnSpeed ?? 180) * pace;
   }
 
   const map = rows.map((r) => r.join(''));
