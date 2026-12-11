@@ -191,26 +191,34 @@ $('btn-play').addEventListener('click', () => play(unlocked));
 $('btn-levels').addEventListener('click', () => openLevels('menu'));
 $('btn-levels-back').addEventListener('click', () => show(levelsReturn));
 
-// Start over: forget every finished level. Asks for a second tap to make sure.
-const resetBtn = $<HTMLButtonElement>('btn-reset');
+// Start over: forget every finished level (on the main menu and the level list).
+// Asks for a second tap to make sure.
+const RESET_TEXT = 'Start over from level 1';
+const resetBtns = ['btn-reset', 'btn-reset-menu'].map((id) => $<HTMLButtonElement>(id));
 let resetTimer = 0;
 function disarmReset(): void {
   clearTimeout(resetTimer);
-  resetBtn.classList.remove('armed');
-  resetBtn.textContent = 'Start over from level 1';
-}
-resetBtn.addEventListener('click', () => {
-  if (!resetBtn.classList.contains('armed')) {
-    resetBtn.classList.add('armed');
-    resetBtn.textContent = 'Tap again to start over';
-    resetTimer = window.setTimeout(disarmReset, 3000);
-    return;
+  for (const b of resetBtns) {
+    b.classList.remove('armed');
+    b.textContent = RESET_TEXT;
   }
-  disarmReset();
-  unlocked = 0;
-  save('unlocked', '0');
-  openLevels(levelsReturn);
-});
+}
+for (const b of resetBtns) {
+  b.addEventListener('click', () => {
+    if (!b.classList.contains('armed')) {
+      disarmReset();
+      b.classList.add('armed');
+      b.textContent = 'Tap again to start over';
+      resetTimer = window.setTimeout(disarmReset, 3000);
+      return;
+    }
+    disarmReset();
+    unlocked = 0;
+    save('unlocked', '0');
+    b.textContent = 'Back to level 1!';
+    if (b.id === 'btn-reset') openLevels(levelsReturn);
+  });
+}
 $('btn-pause').addEventListener('click', pause);
 $('btn-restart').addEventListener('click', () => {
   sound.unlock();

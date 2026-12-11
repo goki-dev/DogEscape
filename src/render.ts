@@ -273,7 +273,7 @@ function drawFurniture(ctx: CanvasRenderingContext2D, level: Level, game: Game):
             ctx.strokeStyle = `rgba(${col}, ${(1 - k) * 0.85})`;
             ctx.lineWidth = 0.08;
             ctx.beginPath();
-            ctx.arc(c + 0.5, r + 0.5, 0.4 + k * 1.1, 0, TAU);
+            ctx.arc(c + 0.5, r + 0.5, 0.4 + k * 0.65, 0, TAU);
             ctx.stroke();
           }
           ring(ctx, c + 0.5, r + 0.5, 0.5 + Math.sin(game.time * 5) * 0.06, `rgba(${col}, 0.35)`);

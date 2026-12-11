@@ -1,0 +1,537 @@
+/**
+ * The world outside the house: garden, brick walkway, planters, trees and lamp posts,
+ * with creatures that change with the time of day.
+ *
+ * Every five levels the time of day moves on: morning (butterflies and birds), afternoon
+ * (dragonflies and crows), then evening (lamps on, a sleeping cat, an owl, moonlight).
+ * Then it starts over, and from level 16 it sometimes rains.
+ */
+import * as THREE from 'three';
+import { add, ball, block, box, cyl, group, mat, pill, shape } from './kit3d';
+import type { Level } from './game';
+
+export type TimeOfDay = 'morning' | 'afternoon' | 'evening';
+export interface Theme {
+  time: TimeOfDay;
+  rain: boolean;
+}
+
+const TIMES: TimeOfDay[] = ['morning', 'afternoon', 'evening'];
+
+/** Seeded random numbers, so a level always gets the same garden. */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The time of day (and weather) for level number `index` (0-based). */
+export function themeFor(index: number): Theme {
+  const time = TIMES[Math.floor(index / 5) % 3];
+  const rain = index >= 15 && seeded(index * 977 + 3)() < 0.35;
+  return { time, rain };
+}
+
+type Updater = (t: number, dt: number) => void;
+
+const noShadow = <T extends THREE.Object3D>(o: T): T => {
+  o.traverse((m) => {
+    m.castShadow = false;
+    m.receiveShadow = false;
+  });
+  return o;
+};
+
+export class Scenery {
+  readonly root: THREE.Group;
+  private updaters: Updater[] = [];
+  private rand: () => number = Math.random;
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+  }
+
+  build(level: Level, index: number, theme: Theme): void {
+    this.root.clear();
+    this.updaters = [];
+    this.rand = seeded(index * 131 + 7);
+    const { cols, rows } = level;
+    const night = theme.time === 'evening';
+
+    // Where the exit is: the walkway leads away from it.
+    let doorX = cols / 2;
+    for (let c = 0; c < cols; c++) {
+      if (level.at(c, 0) === 'E' || level.at(c, 0) === 'F') {
+        let n = 0;
+        while (level.at(c + n, 0) === 'E' || level.at(c + n, 0) === 'F') n++;
+        doorX = c + n / 2;
+        break;
+      }
+    }
+
+    // The camera hugs the house, so the garden goes where it can be seen: a strip
+    // above the house (the walkway), the lawn below it, and narrow edges either side.
+    this.walkway(doorX, cols);
+    const top = -1.6; // middle of the lawn strip above the house
+    const bottom = rows + 1.3; // and below it
+    const leftX = -1;
+    const rightX = cols + 1;
+    // Planter boxes along the outside walls.
+    for (const side of [-1, 1]) {
+      const x = side < 0 ? -0.25 : cols + 0.25;
+      for (let z = 1.5; z < rows - 1; z += 3.2 + this.rand()) this.planter(x, z, side);
+    }
+    // Lamp posts at the corners of the house.
+    for (const [x, z] of [
+      [leftX, -0.9],
+      [rightX, -0.9],
+      [leftX, rows + 0.7],
+      [rightX, rows + 0.7],
+    ]) {
+      this.lamp(x, z, night);
+    }
+    // Trees: either side of the walkway, and at the far corners of the lawn below.
+    const away = Math.max(doorX + 2.6, cols - doorX + 2.6);
+    const trees: [number, number][] = [
+      [doorX - 2.6 - this.rand() * 1.5, top - 0.6],
+      [doorX + 2.6 + this.rand() * 1.5, top - 0.6],
+      [-1.2, bottom + 0.6],
+      [cols + 1.2, bottom + 0.6],
+    ];
+    if (away < cols) trees.push([doorX < cols / 2 ? cols - 1 : 1, top - 0.6]);
+    for (const [x, z] of trees) this.tree(x, z);
+    // The lawn below: a flower bed, a pond, bushes and a hedge at the back.
+    const pondX = cols * (this.rand() < 0.5 ? 0.25 : 0.75);
+    const pond = this.pond(pondX, bottom, night);
+    this.flowerBed(cols - pondX, bottom);
+    for (let i = 0; i < 4; i++) this.bush(1 + this.rand() * (cols - 2), bottom + 1.3 + this.rand() * 0.4, 0.8);
+    for (let x = -3; x < cols + 3; x += 1.1) this.bush(x + this.rand() * 0.3, bottom + 2.3 + this.rand() * 0.3, 0.9);
+    // Bushes on the edges.
+    for (const x of [leftX, rightX]) for (let z = 2.5; z < rows - 1; z += 4 + this.rand() * 2) this.bush(x - 0.2 + this.rand() * 0.4, z, 0.7);
+
+    // Places on the lawn: above the house beside the walkway, or below it.
+    const lawn = (): [number, number] => {
+      if (this.rand() < 0.5) {
+        const x = this.rand() < 0.5 ? doorX - 2 - this.rand() * 4 : doorX + 2 + this.rand() * 4;
+        return [x, top + (this.rand() - 0.5) * 0.8];
+      }
+      return [0.5 + this.rand() * (cols - 1), bottom + 0.6 + (this.rand() - 0.5) * 0.6];
+    };
+    // Who's about depends on the time of day (and nobody flies in the rain).
+    if (theme.time === 'morning') {
+      if (!theme.rain) for (let i = 0; i < 6; i++) this.butterfly(...lawn());
+      for (let i = 0; i < 4; i++) this.bird(...lawn(), false);
+      if (!theme.rain) for (let i = 0; i < 2; i++) this.flyer(cols, false, i);
+    } else if (theme.time === 'afternoon') {
+      if (!theme.rain) for (let i = 0; i < 5; i++) this.dragonfly(...lawn());
+      for (let i = 0; i < 3; i++) this.bird(...lawn(), true);
+      if (!theme.rain) this.flyer(cols, true, 0);
+    } else {
+      this.cat(...lawn());
+      const perch = trees[Math.floor(this.rand() * 2)];
+      this.owl(perch[0], perch[1]);
+      this.moonOnWater(pond);
+    }
+    if (theme.rain) this.rain(cols, rows);
+  }
+
+  update(t: number, dt: number): void {
+    for (const u of this.updaters) u(t, dt);
+  }
+
+  // --- Things that stay put -----------------------------------------------------------
+
+  /** Red brick paving: out from the door, then across the top towards the park. */
+  private walkway(doorX: number, cols: number): void {
+    const bricks: [number, number][] = [];
+    const W = 0.5;
+    const H = 0.25;
+    for (let z = -0.45, row = 0; z > -3.1; z -= H, row++) {
+      for (let x = doorX - 1.5 + (row % 2 ? W / 2 : 0); x < doorX + 1.5; x += W) bricks.push([x, z]);
+    }
+    for (let z = -3.1, row = 0; z > -4.8; z -= H, row++) {
+      for (let x = -9 + (row % 2 ? W / 2 : 0); x < cols + 9; x += W) bricks.push([x, z]);
+    }
+    const mesh = new THREE.InstancedMesh(block(W - 0.03, 0.04, H - 0.03), new THREE.MeshStandardMaterial({ roughness: 0.9 }), bricks.length);
+    const m = new THREE.Matrix4();
+    const colours = ['#b5523b', '#a3472f', '#c2654a', '#9c4a36'].map((c) => new THREE.Color(c));
+    bricks.forEach(([x, z], i) => {
+      m.makeTranslation(x, 0.0, z);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, colours[Math.floor(this.rand() * colours.length)]);
+    });
+    mesh.receiveShadow = true;
+    this.root.add(mesh);
+  }
+
+  private planter(x: number, z: number, side: number): void {
+    const g = group(this.root, x, 0, z);
+    add(g, box(0.5, 0.32, 1.3, 0.04), mat('#9c6534', 0.8), 0, 0.16, 0);
+    add(g, block(0.42, 0.02, 1.2), mat('#5a3a22', 1), 0, 0.31, 0);
+    const cols = ['#ff5fa2', '#ffd23f', '#b77bff', '#ff8a3d', '#ffffff'];
+    for (let i = 0; i < 5; i++) {
+      const fz = -0.48 + i * 0.24;
+      add(g, cyl(0.015, 0.015, 0.2), mat('#3fa34d', 0.7), 0, 0.4, fz);
+      add(g, ball(0.08), mat(cols[(i + Math.floor(this.rand() * 5)) % cols.length], 0.5), 0, 0.52, fz).scale.set(1, 0.6, 1);
+      add(g, ball(0.07), mat('#4cb85a', 0.7), side * 0.08, 0.36, fz + 0.1).scale.set(1, 0.6, 1);
+    }
+    noShadow(g);
+  }
+
+  private lamp(x: number, z: number, on: boolean): void {
+    const g = group(this.root, x, 0, z);
+    const iron = mat('#2f3540', 0.5, 0.4);
+    add(g, cyl(0.14, 0.18, 0.12), iron, 0, 0.06, 0);
+    add(g, cyl(0.05, 0.06, 2), iron, 0, 1.1, 0);
+    add(g, cyl(0.2, 0.08, 0.1), iron, 0, 2.15, 0);
+    const bulb = on
+      ? new THREE.MeshBasicMaterial({ color: '#ffe39a', toneMapped: false })
+      : new THREE.MeshStandardMaterial({ color: '#dfe6ee', roughness: 0.2, transparent: true, opacity: 0.85 });
+    add(g, ball(0.16), bulb, 0, 2.32, 0).castShadow = false;
+    add(g, cyl(0.06, 0.18, 0.12), iron, 0, 2.5, 0);
+    if (on) {
+      // A warm pool of light on the ground, and a soft glow round the bulb.
+      const light = new THREE.PointLight('#ffcf7a', 7, 7, 1.4);
+      light.position.set(0, 2.2, 0);
+      g.add(light);
+      const halo = add(g, ball(0.42), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false }), 0, 2.32, 0);
+      halo.castShadow = false;
+      const pool = add(g, shape('lampPool', () => new THREE.CircleGeometry(1.6, 40)), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }), 0, 0.02, 0);
+      pool.rotation.x = -Math.PI / 2;
+      pool.castShadow = pool.receiveShadow = false;
+      this.updaters.push((t) => halo.scale.setScalar(1 + Math.sin(t * 2 + x) * 0.06));
+    }
+  }
+
+  private tree(x: number, z: number): void {
+    const g = group(this.root, x, 0, z);
+    const s = 0.8 + this.rand() * 0.5;
+    g.scale.setScalar(s);
+    add(g, cyl(0.14, 0.2, 1.2), mat('#7a4a2a', 0.9), 0, 0.6, 0);
+    const greens = ['#3f9e4a', '#4cb85a', '#358a40'];
+    for (const [bx, by, bz, r] of [
+      [0, 1.55, 0, 0.75],
+      [0.4, 1.3, 0.2, 0.5],
+      [-0.4, 1.35, -0.15, 0.55],
+      [0.1, 2, -0.1, 0.5],
+    ]) {
+      add(g, ball(r), mat(greens[Math.floor(this.rand() * 3)], 0.8), bx, by, bz);
+    }
+  }
+
+  private bush(x: number, z: number, size = 1): void {
+    const g = group(this.root, x, 0, z);
+    g.scale.setScalar(size * (0.7 + this.rand() * 0.5));
+    add(g, ball(0.38), mat('#46a852', 0.85), 0, 0.28, 0).scale.set(1.2, 0.8, 1);
+    add(g, ball(0.28), mat('#3a9446', 0.85), 0.3, 0.22, 0.1).scale.set(1, 0.8, 1);
+    noShadow(g);
+  }
+
+  private flowerBed(x: number, z: number): void {
+    const g = group(this.root, x, 0, z);
+    const soil = add(g, cyl(0.9, 0.95, 0.06), mat('#6b4528', 1), 0, 0.03, 0);
+    soil.scale.set(1, 1, 1.5);
+    const cols = ['#ff5fa2', '#ffd23f', '#b77bff', '#ff8a3d', '#ffffff', '#ff4d4d'];
+    for (let i = 0; i < 18; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const d = Math.sqrt(this.rand()) * 0.8;
+      const fx = Math.cos(a) * d;
+      const fz = Math.sin(a) * d * 1.5;
+      const h = 0.2 + this.rand() * 0.2;
+      add(g, cyl(0.015, 0.015, h), mat('#3fa34d', 0.7), fx, h / 2, fz);
+      add(g, ball(0.075), mat(cols[Math.floor(this.rand() * cols.length)], 0.5), fx, h + 0.04, fz).scale.set(1, 0.6, 1);
+    }
+    noShadow(g);
+  }
+
+  /** A little pond with stones round it. Returns where it is. */
+  private pond(x: number, z: number, night: boolean): [number, number] {
+    const g = group(this.root, x, 0, z);
+    const water = add(g, cyl(0.85, 0.85, 0.04), new THREE.MeshStandardMaterial({ color: night ? '#24466e' : '#4fa3d9', roughness: 0.1, metalness: 0.1 }), 0, 0.03, 0);
+    water.scale.set(1.3, 1, 1);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      add(g, ball(0.16), mat(i % 2 ? '#9aa3ab' : '#b8c0c8', 0.9), Math.cos(a) * 1.12, 0.06, Math.sin(a) * 0.88).scale.set(1, 0.6, 1);
+    }
+    // A lily pad.
+    add(g, cyl(0.2, 0.2, 0.02), mat('#3fa34d', 0.6), 0.3, 0.06, 0.1);
+    noShadow(g);
+    return [x, z];
+  }
+
+  // --- Creatures ---------------------------------------------------------------------
+
+  private butterfly(x: number, z: number): void {
+    const g = group(this.root, x, 0.8, z);
+    const col = ['#ff8ad8', '#ffd23f', '#8ad8ff', '#ff9a3d'][Math.floor(this.rand() * 4)];
+    const wingMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, side: THREE.DoubleSide });
+    add(g, pill(0.025, 0.14), mat('#2a2a2a', 0.6), 0, 0, 0).rotation.z = Math.PI / 2;
+    const wings: THREE.Mesh[] = [];
+    for (const s of [-1, 1]) {
+      const w = add(g, shape('bfWing', () => new THREE.CircleGeometry(0.13, 16)), wingMat, 0, 0, 0);
+      w.position.z = s * 0.02;
+      wings.push(w);
+    }
+    noShadow(g);
+    const seed = this.rand() * 100;
+    this.updaters.push((t) => {
+      // Fluttering about a spot in loops.
+      const a = t * 0.6 + seed;
+      g.position.set(x + Math.sin(a) * 1.2, 0.8 + Math.sin(t * 2.3 + seed) * 0.3, z + Math.sin(a * 1.7) * 0.9);
+      g.rotation.y = -Math.atan2(Math.cos(a * 1.7) * 1.5, Math.cos(a) * 1.2);
+      const flap = Math.sin(t * 18 + seed) * 1.1;
+      wings[0].rotation.set(Math.PI / 2 + flap, 0, 0);
+      wings[1].rotation.set(Math.PI / 2 - flap, 0, 0);
+      wings[0].position.z = -0.09;
+      wings[1].position.z = 0.09;
+    });
+  }
+
+  private dragonfly(x: number, z: number): void {
+    const g = group(this.root, x, 1, z);
+    const body = add(g, pill(0.025, 0.32), mat('#2fae86', 0.3, 0.3), 0, 0, 0);
+    body.rotation.z = Math.PI / 2;
+    add(g, ball(0.045), mat('#1f7a5e', 0.3), 0.19, 0, 0);
+    const wingMat = new THREE.MeshStandardMaterial({ color: '#d8f4ff', transparent: true, opacity: 0.55, roughness: 0.1, side: THREE.DoubleSide });
+    const wings: THREE.Mesh[] = [];
+    for (const [wx, s] of [
+      [0.06, 1],
+      [0.06, -1],
+      [-0.03, 1],
+      [-0.03, -1],
+    ]) {
+      const w = add(g, block(0.07, 0.005, 0.24), wingMat, wx, 0.02, s * 0.13);
+      wings.push(w);
+    }
+    noShadow(g);
+    const seed = this.rand() * 100;
+    let from = new THREE.Vector3(x, 1, z);
+    let to = from.clone();
+    let k = 1;
+    this.updaters.push((t, dt) => {
+      // Hover, then dart somewhere nearby.
+      k += dt * 1.6;
+      if (k >= 1.6) {
+        k = 0;
+        from = g.position.clone();
+        to = new THREE.Vector3(x + (this.rand() - 0.5) * 3, 0.7 + this.rand() * 0.7, z + (this.rand() - 0.5) * 3);
+        g.rotation.y = -Math.atan2(to.z - from.z, to.x - from.x);
+      }
+      const e = Math.min(1, k * 3);
+      g.position.lerpVectors(from, to, 1 - Math.pow(1 - e, 3));
+      g.position.y += Math.sin(t * 6 + seed) * 0.03;
+      wings.forEach((w, i) => (w.rotation.x = Math.sin(t * 40 + i) * 0.4));
+    });
+  }
+
+  /** A bird on the lawn, pecking and hopping about. Crows are bigger and black. */
+  private bird(x: number, z: number, crow: boolean): void {
+    const g = group(this.root, x, 0, z);
+    g.scale.setScalar(crow ? 1.5 : 1);
+    const bodyCol = crow ? '#1c1c22' : ['#8a5a34', '#4f86ec', '#e8557a'][Math.floor(this.rand() * 3)];
+    const inner = group(g);
+    add(inner, ball(0.12), mat(bodyCol, 0.6), 0, 0.16, 0).scale.set(1.3, 1, 1);
+    if (!crow) add(inner, ball(0.08), mat('#ffe2b8', 0.6), 0.04, 0.13, 0).scale.set(1, 0.9, 1.2);
+    const head = group(inner, 0.13, 0.27, 0);
+    add(head, ball(0.075), mat(bodyCol, 0.6));
+    add(head, cyl(0.025, 0, 0.09), mat(crow ? '#333' : '#ffb627', 0.5), 0.08, -0.01, 0).rotation.z = -Math.PI / 2;
+    for (const s of [-1, 1]) add(head, ball(0.015), mat('#111', 0.3), 0.04, 0.02, s * 0.05);
+    add(inner, block(0.14, 0.02, 0.08), mat(bodyCol, 0.6), -0.18, 0.2, 0).rotation.z = 0.4;
+    for (const s of [-1, 1]) add(inner, cyl(0.008, 0.008, 0.1), mat('#ffb627', 0.5), 0, 0.05, s * 0.04);
+    noShadow(g);
+    const seed = this.rand() * 100;
+    let hop = 0;
+    let dir = this.rand() * Math.PI * 2;
+    this.updaters.push((t, dt) => {
+      const phase = (t * 0.8 + seed) % 3;
+      if (phase < 1.5) {
+        // Pecking.
+        head.rotation.z = Math.max(0, Math.sin(t * 9 + seed)) * -0.9;
+        inner.position.y = 0;
+      } else {
+        // A couple of hops.
+        head.rotation.z = 0;
+        hop += dt * 4;
+        inner.position.y = Math.abs(Math.sin(hop * Math.PI)) * 0.12;
+        if (Math.floor(hop) !== Math.floor(hop - dt * 4)) dir += (this.rand() - 0.5) * 1.5;
+        g.position.x += Math.cos(dir) * dt * 0.5;
+        g.position.z += Math.sin(dir) * dt * 0.5;
+        // Stay near home.
+        if (Math.hypot(g.position.x - x, g.position.z - z) > 1.5) dir = Math.atan2(z - g.position.z, x - g.position.x);
+        g.rotation.y = -dir;
+      }
+    });
+  }
+
+  /** A bird flying lazy loops over the walkway (never over the house, where it would hide the dog). */
+  private flyer(cols: number, crow: boolean, i: number): void {
+    const g = group(this.root);
+    const col = crow ? '#1c1c22' : '#5b6b80';
+    add(g, ball(0.14), mat(col, 0.6)).scale.set(1.5, 0.8, 0.9);
+    const wings: THREE.Group[] = [];
+    for (const s of [-1, 1]) {
+      const w = group(g, 0, 0.03, s * 0.08);
+      add(w, block(0.2, 0.02, 0.34), mat(col, 0.6), 0, 0, s * 0.17);
+      wings.push(w);
+    }
+    noShadow(g);
+    const cx = cols / 2;
+    const cz = -2.6;
+    this.updaters.push((t) => {
+      const a = t * 0.35 + i * 2;
+      g.position.set(cx + Math.cos(a) * cols * 0.5, 2.6 + Math.sin(t) * 0.2, cz + Math.sin(a) * 0.9);
+      g.rotation.y = -(a + Math.PI / 2);
+      const flap = Math.sin(t * 8 + i) * 0.6;
+      wings[0].rotation.x = -flap;
+      wings[1].rotation.x = flap;
+    });
+  }
+
+  /** A cat curled up asleep on the lawn, breathing slowly, with Zs floating up. */
+  private cat(x: number, z: number): void {
+    const g = group(this.root, x, 0, z);
+    const fur = mat('#e89a4a', 0.85);
+    const stripe = mat('#c0702c', 0.85);
+    const body = add(g, ball(0.32), fur, 0, 0.2, 0);
+    body.scale.set(1.25, 0.65, 1);
+    add(g, ball(0.2), stripe, -0.05, 0.3, 0).scale.set(1, 0.4, 0.9);
+    const head = group(g, 0.3, 0.17, 0.14);
+    add(head, ball(0.16), fur).scale.set(1, 0.85, 1);
+    for (const s of [-1, 1]) {
+      const ear = add(head, cyl(0, 0.06, 0.1), fur, 0, 0.13, s * 0.08);
+      ear.rotation.x = s * 0.3;
+      // Closed eyes: little dark lines.
+      add(head, block(0.005, 0.01, 0.05), mat('#3b2414', 0.6), 0.155, 0.02, s * 0.06);
+    }
+    const tail = add(g, pill(0.05, 0.5), fur, 0.05, 0.08, -0.32);
+    tail.rotation.set(Math.PI / 2, 0, 0.3);
+    // Zs: a little canvas texture on sprites.
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 52px ui-rounded, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('z', 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    const zs = [0, 1, 2].map(() => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+      g.add(s);
+      return s;
+    });
+    this.updaters.push((t) => {
+      body.scale.y = 0.65 + Math.sin(t * 1.6) * 0.04;
+      zs.forEach((s, i) => {
+        const k = (t * 0.35 + i / 3) % 1;
+        s.position.set(0.35 + k * 0.3, 0.45 + k * 0.9, 0.14);
+        s.scale.setScalar(0.15 + k * 0.2);
+        (s.material as THREE.SpriteMaterial).opacity = Math.sin(k * Math.PI);
+      });
+    });
+  }
+
+  /** An owl on top of a tree, turning its head and blinking its big eyes. */
+  private owl(x: number, z: number): void {
+    const g = group(this.root, x, 2.35, z);
+    const brown = mat('#8a6440', 0.85);
+    add(g, ball(0.25), brown, 0, 0.22, 0).scale.set(0.95, 1.2, 0.9);
+    add(g, ball(0.17), mat('#d9c09a', 0.85), 0.12, 0.18, 0).scale.set(0.6, 1, 0.9);
+    const head = group(g, 0, 0.52, 0);
+    add(head, ball(0.2), brown).scale.set(1, 0.9, 1.05);
+    const eyes: THREE.Mesh[] = [];
+    for (const s of [-1, 1]) {
+      add(head, ball(0.08), mat('#f2f0e6', 0.4), 0.15, 0.02, s * 0.08);
+      eyes.push(add(head, ball(0.06), mat('#ffb627', 0.3), 0.19, 0.02, s * 0.08));
+      add(head, ball(0.03), mat('#111', 0.2), 0.235, 0.02, s * 0.08);
+      add(head, cyl(0, 0.05, 0.12), brown, -0.02, 0.18, s * 0.11).rotation.x = s * 0.4;
+    }
+    add(head, cyl(0.025, 0, 0.06), mat('#e0a030', 0.5), 0.2, -0.05, 0).rotation.z = -Math.PI / 2;
+    for (const s of [-1, 1]) add(g, cyl(0.02, 0.02, 0.08), mat('#e0a030', 0.5), 0.05, -0.02, s * 0.08);
+    noShadow(g);
+    const seed = this.rand() * 10;
+    this.updaters.push((t) => {
+      // Look this way, then that way: owls turn their heads a long way.
+      const turn = Math.sin(t * 0.5 + seed);
+      head.rotation.y = Math.sign(turn) * Math.min(1, Math.abs(turn) * 2) * 1.4 + Math.PI / 2 - 0.3;
+      const blink = (t + seed) % 4 < 0.15 ? 0.1 : 1;
+      for (const e of eyes) e.scale.y = blink;
+    });
+  }
+
+  /** The moon shining back from the pond. */
+  private moonOnWater([x, z]: [number, number]): void {
+    const moon = add(this.root, shape('moonDisc', () => new THREE.CircleGeometry(0.28, 32)), new THREE.MeshBasicMaterial({ color: '#f4f1d8', transparent: true, opacity: 0.9, toneMapped: false }), x - 0.2, 0.055, z - 0.1);
+    moon.rotation.x = -Math.PI / 2;
+    moon.castShadow = moon.receiveShadow = false;
+    this.updaters.push((t) => {
+      // Rippling a little.
+      moon.scale.set(1 + Math.sin(t * 1.3) * 0.05, 1 + Math.cos(t * 1.1) * 0.05, 1);
+    });
+  }
+
+  /** Rain falling all round the house (it has a roof, after all), with splashes on the ground. */
+  private rain(cols: number, rows: number): void {
+    const N = 700;
+    const pos = new Float32Array(N * 6);
+    const drops: { x: number; y: number; z: number; v: number }[] = [];
+    const x0 = -10;
+    const x1 = cols + 10;
+    const z0 = -7;
+    const z1 = rows + 6;
+    const spot = () => {
+      // Anywhere outside the house.
+      for (;;) {
+        const x = x0 + this.rand() * (x1 - x0);
+        const z = z0 + this.rand() * (z1 - z0);
+        if (x < -0.2 || x > cols + 0.2 || z < -0.2 || z > rows + 0.2) return [x, z];
+      }
+    };
+    for (let i = 0; i < N; i++) {
+      const [x, z] = spot();
+      drops.push({ x, y: this.rand() * 8, z, v: 9 + this.rand() * 3 });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#cfe3ff', transparent: true, opacity: 0.55 }));
+    lines.frustumCulled = false;
+    this.root.add(lines);
+    // Splash rings.
+    const rings = Array.from({ length: 24 }, () => {
+      const m = new THREE.MeshBasicMaterial({ color: '#dfeeff', transparent: true, opacity: 0, depthWrite: false });
+      const r = add(this.root, shape('splash', () => new THREE.RingGeometry(0.06, 0.09, 16)), m, 0, 0.03, 0);
+      r.rotation.x = -Math.PI / 2;
+      r.castShadow = r.receiveShadow = false;
+      return { mesh: r, mat: m, age: this.rand() };
+    });
+    this.updaters.push((_t, dt) => {
+      drops.forEach((d, i) => {
+        d.y -= d.v * dt;
+        d.x += dt * 0.8; // a little wind
+        if (d.y < 0) {
+          const [x, z] = spot();
+          d.x = x;
+          d.z = z;
+          d.y = 7 + this.rand();
+        }
+        pos.set([d.x, d.y, d.z, d.x - 0.04, d.y + 0.35, d.z], i * 6);
+      });
+      geo.attributes.position.needsUpdate = true;
+      for (const r of rings) {
+        r.age += dt * 1.8;
+        if (r.age >= 1) {
+          r.age = 0;
+          const [x, z] = spot();
+          r.mesh.position.set(x, 0.03, z);
+        }
+        r.mesh.scale.setScalar(1 + r.age * 3);
+        r.mat.opacity = (1 - r.age) * 0.6;
+      }
+    });
+  }
+}

@@ -6,9 +6,10 @@
  * 3D y is height. One tile is one unit. Models face +x, like angle 0.
  */
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { add, ball, block, box, cyl, ease, gold, group, mat, pill, shape, wrapRad } from './kit3d';
 import { isWall, LASER_DIRS, WALL_HALF, type Crate, type Dog, type Game, type Level, type Prop, type Watcher } from './game';
 import type { LevelDef } from './levels';
+import { Scenery, themeFor, type Theme } from './scenery';
 
 const DEG = Math.PI / 180;
 const WALL_H = 0.7;
@@ -31,69 +32,6 @@ export interface ScreenPoint {
   x: number;
   y: number;
   tile: number;
-}
-
-// --- Shared materials and shapes ------------------------------------------------
-const materials = new Map<string, THREE.MeshStandardMaterial>();
-function mat(color: string, rough = 0.75, metal = 0): THREE.MeshStandardMaterial {
-  const key = `${color}/${rough}/${metal}`;
-  let m = materials.get(key);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
-    materials.set(key, m);
-  }
-  return m;
-}
-const gold = () => mat('#ffcf4a', 0.3, 0.6);
-
-const shapes = new Map<string, THREE.BufferGeometry>();
-function shape<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
-  let g = shapes.get(key);
-  if (!g) {
-    g = make();
-    shapes.set(key, g);
-  }
-  return g as T;
-}
-const box = (w: number, h: number, d: number, r = 0.04) =>
-  shape(`box${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001)));
-const block = (w: number, h: number, d: number) => shape(`block${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
-const ball = (r: number) => shape(`ball${r}`, () => new THREE.SphereGeometry(r, 28, 18));
-const pill = (r: number, len: number) => shape(`pill${r},${len}`, () => new THREE.CapsuleGeometry(r, len, 8, 18));
-const cyl = (top: number, bottom: number, h: number) =>
-  shape(`cyl${top},${bottom},${h}`, () => new THREE.CylinderGeometry(top, bottom, h, 28));
-
-function add(
-  parent: THREE.Object3D,
-  geometry: THREE.BufferGeometry,
-  material: THREE.Material | THREE.Material[],
-  x = 0,
-  y = 0,
-  z = 0,
-): THREE.Mesh {
-  const m = new THREE.Mesh(geometry, material);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  parent.add(m);
-  return m;
-}
-
-function group(parent: THREE.Object3D, x = 0, y = 0, z = 0): THREE.Group {
-  const g = new THREE.Group();
-  g.position.set(x, y, z);
-  parent.add(g);
-  return g;
-}
-
-/** Ease `value` towards `target` at `rate` per second, frame-rate independent. */
-function ease(value: number, target: number, rate: number, dt: number): number {
-  return target + (value - target) * Math.exp(-rate * dt);
-}
-
-/** Wrap radians into -PI..PI. */
-function wrapRad(a: number): number {
-  return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
 // --- Textures --------------------------------------------------------------------
@@ -943,8 +881,8 @@ class InnerDoor {
 /**
  * A switch on the floor. Yellow floor button (K): opens the wooden doors.
  * Red button on a striped steel post (L): opens the metal exit door.
- * Until it's pressed it calls out: a glowing button that breathes, ripples rolling
- * out across the floor, and a bouncing arrow above it. Pressed: a green burst.
+ * Until it's pressed it calls out: a glowing button that breathes, and ripples rolling
+ * out across the floor. Pressed: a green burst.
  */
 class Switch {
   private readonly button: THREE.Mesh;
@@ -952,7 +890,6 @@ class Switch {
   private readonly glow: THREE.Mesh;
   private readonly glowMat: THREE.MeshBasicMaterial;
   private readonly ripples: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
-  private readonly arrow: THREE.Group;
   private readonly burst: THREE.Mesh;
   private readonly burstMat: THREE.MeshBasicMaterial;
   private down = 0;
@@ -996,13 +933,6 @@ class Switch {
       this.buttonMat = new THREE.MeshStandardMaterial({ color: DOOR_YELLOW, roughness: 0.35, emissive: '#ffb000', emissiveIntensity: 0.5 });
       this.button = add(g, cyl(0.31, 0.33, 0.12), this.buttonMat, 0, this.top, 0);
     }
-
-    // A bouncing arrow pointing down at it.
-    this.arrow = group(g, 0, 1.3, 0);
-    this.arrow.scale.setScalar(1.7);
-    const arrowMat = new THREE.MeshStandardMaterial({ color: this.colour, roughness: 0.4, emissive: this.colour, emissiveIntensity: 0.6 });
-    add(this.arrow, cyl(0.07, 0.07, 0.26), arrowMat, 0, 0.2, 0);
-    add(this.arrow, cyl(0.19, 0, 0.24), arrowMat, 0, -0.04, 0);
   }
 
   update(level: Level, t: number, dt: number): void {
@@ -1024,12 +954,9 @@ class Switch {
     this.ripples.forEach((rp, i) => {
       const k = (t * 0.7 + i / this.ripples.length) % 1;
       rp.mesh.visible = !pressed;
-      rp.mesh.scale.setScalar(0.8 + k * 2.6);
+      rp.mesh.scale.setScalar(0.8 + k * 1.58);
       rp.mat.opacity = (1 - k) * 0.85;
     });
-    this.arrow.visible = !pressed;
-    this.arrow.position.y = (this.metal ? 1.5 : 1.15) + Math.abs(Math.sin(t * 4)) * 0.25;
-    this.arrow.rotation.y = t * 2;
 
     // Pressed: one big green ring bursting out.
     this.burstAge += dt;
@@ -1047,6 +974,11 @@ export class Scene3D {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
   private readonly sun: THREE.DirectionalLight;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly indoor: THREE.AmbientLight;
+  private readonly grassMat: THREE.MeshStandardMaterial;
+  private readonly scenery: Scenery;
+  private sunFrom = new THREE.Vector3(-5, 12, 4);
   private readonly floorMat: THREE.MeshStandardMaterial;
   private world = new THREE.Group();
   private def: LevelDef | null = null;
@@ -1079,7 +1011,10 @@ export class Scene3D {
     r.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene.background = new THREE.Color('#8fcf6b');
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5));
+    this.hemi = new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5);
+    // Lights on indoors in the evening, so the rooms stay easy to see.
+    this.indoor = new THREE.AmbientLight('#ffe2b0', 0);
+    this.scene.add(this.hemi, this.indoor);
     this.sun = new THREE.DirectionalLight('#fff1dc', 2.3);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -1087,11 +1022,13 @@ export class Scene3D {
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.sun.target);
 
-    const grass = add(this.scene, new THREE.PlaneGeometry(200, 200), mat('#8fcf6b', 1), 0, -0.02, 0);
+    this.grassMat = new THREE.MeshStandardMaterial({ color: '#8fcf6b', roughness: 1 });
+    const grass = add(this.scene, new THREE.PlaneGeometry(200, 200), this.grassMat, 0, -0.02, 0);
     grass.rotation.x = -Math.PI / 2;
     grass.castShadow = false;
 
     this.floorMat = new THREE.MeshStandardMaterial({ map: plankTexture(), roughness: 0.6 });
+    this.scenery = new Scenery(this.scene);
     this.scene.add(this.world);
     this.dog = new DogModel(this.scene);
     this.peek = beagleHead(this.scene);
@@ -1106,14 +1043,42 @@ export class Scene3D {
     this.world.visible = playing;
     this.dog.root.visible = playing;
     this.beams.root.visible = playing;
+    this.scenery.root.visible = playing;
     this.peek.head.visible = false;
     if (playing) {
-      if (game.level.def !== this.def) this.build(game.level);
+      if (game.level.def !== this.def) {
+        this.build(game.level);
+        const theme = themeFor(game.levelIndex);
+        this.applyTheme(theme);
+        this.scenery.build(game.level, game.levelIndex, theme);
+      }
       if (game.level !== this.level) this.reset(game);
       this.fit(game.level, frame);
       this.animate(game, dt);
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Light the scene for the time of day: bright morning, golden afternoon, moonlit evening; greyer in the rain. */
+  private applyTheme(theme: Theme): void {
+    const L = {
+      morning: { grass: '#8fcf6b', sky: '#ffffff', ground: '#b98d5a', hemi: 1.5, sun: '#fff1dc', sunI: 2.3, from: [-5, 12, 4], indoor: 0 },
+      afternoon: { grass: '#a3c65c', sky: '#fff0d6', ground: '#b9895a', hemi: 1.35, sun: '#ffcf8a', sunI: 2.5, from: [7, 9, 5], indoor: 0 },
+      evening: { grass: '#3f6a4c', sky: '#8ea6ff', ground: '#3a3050', hemi: 0.8, sun: '#b8ccff', sunI: 1.1, from: [-4, 12, -5], indoor: 0.55 },
+    }[theme.time];
+    const wet = theme.rain ? 0.72 : 1;
+    const grass = new THREE.Color(L.grass);
+    if (theme.rain) grass.lerp(new THREE.Color('#5d7f6a'), 0.4);
+    this.grassMat.color.copy(grass);
+    this.scene.background = grass.clone();
+    this.hemi.color.set(L.sky);
+    this.hemi.groundColor.set(L.ground);
+    this.hemi.intensity = L.hemi * wet;
+    this.sun.color.set(L.sun);
+    this.sun.intensity = L.sunI * (theme.rain ? 0.55 : 1);
+    this.indoor.intensity = L.indoor + (theme.rain ? 0.2 : 0);
+    this.sunFrom.set(L.from[0], L.from[1], L.from[2]);
+    this.fitKey = ''; // move the sun
   }
 
   /** Screen position of a point `h` tiles above the floor at game position (x, y). */
@@ -1183,7 +1148,7 @@ export class Scene3D {
 
     // Sun shadows cover the level.
     const span = Math.max(level.cols, level.rows) * 0.8;
-    this.sun.position.set(target.x - 5, 12, target.z + 4);
+    this.sun.position.copy(target).add(this.sunFrom);
     this.sun.target.position.copy(target);
     const sc = this.sun.shadow.camera;
     sc.left = sc.bottom = -span;
@@ -1368,6 +1333,7 @@ export class Scene3D {
       });
     }
     this.sways.forEach((s, i) => (s.rotation.z = Math.sin(t * 1.2 + i) * 0.04));
+    this.scenery.update(t, dt);
 
     // Box stacks: when one is knocked over, it vanishes in a puff of dust (its boxes become loose props).
     for (const s of this.stacks) {
