@@ -265,6 +265,19 @@ function drawFurniture(ctx: CanvasRenderingContext2D, level: Level, game: Game):
         ctx.fillRect(c + 0.05, r + 0.46, 0.9, 0.08);
       } else if (t === 'K' || t === 'L') {
         const pressed = t === 'K' ? level.innerOpen : level.exitOpen;
+        if (!pressed) {
+          // Ripples rolling out, so it's easy to spot.
+          const col = t === 'K' ? '255, 201, 46' : '255, 42, 42';
+          for (let i = 0; i < 3; i++) {
+            const k = (game.time * 0.7 + i / 3) % 1;
+            ctx.strokeStyle = `rgba(${col}, ${(1 - k) * 0.85})`;
+            ctx.lineWidth = 0.08;
+            ctx.beginPath();
+            ctx.arc(c + 0.5, r + 0.5, 0.4 + k * 1.1, 0, TAU);
+            ctx.stroke();
+          }
+          ring(ctx, c + 0.5, r + 0.5, 0.5 + Math.sin(game.time * 5) * 0.06, `rgba(${col}, 0.35)`);
+        }
         if (t === 'K') {
           ring(ctx, c + 0.5, r + 0.5, 0.36, '#8a5a34', C.ink);
           ring(ctx, c + 0.5, r + 0.5, 0.24, pressed ? '#3dcc5a' : '#ffc92e', C.ink);

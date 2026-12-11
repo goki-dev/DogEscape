@@ -943,48 +943,100 @@ class InnerDoor {
 /**
  * A switch on the floor. Yellow floor button (K): opens the wooden doors.
  * Red button on a striped steel post (L): opens the metal exit door.
+ * Until it's pressed it calls out: a glowing button that breathes, ripples rolling
+ * out across the floor, and a bouncing arrow above it. Pressed: a green burst.
  */
 class Switch {
   private readonly button: THREE.Mesh;
-  private readonly ring: THREE.Mesh;
-  private readonly ringMat: THREE.MeshBasicMaterial;
   private readonly buttonMat: THREE.MeshStandardMaterial;
+  private readonly glow: THREE.Mesh;
+  private readonly glowMat: THREE.MeshBasicMaterial;
+  private readonly ripples: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private readonly arrow: THREE.Group;
+  private readonly burst: THREE.Mesh;
+  private readonly burstMat: THREE.MeshBasicMaterial;
   private down = 0;
+  private burstAge = 99;
+  private wasPressed = false;
+  private readonly colour: string;
+  private readonly top: number; // the button's resting height
 
   constructor(parent: THREE.Object3D, c: number, r: number, readonly metal: boolean) {
     const g = group(parent, c + 0.5, 0, r + 0.5);
-    this.ringMat = new THREE.MeshBasicMaterial({ color: metal ? '#ff5050' : '#ffe680', transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false });
-    this.ring = add(g, shape('switchRing', () => new THREE.RingGeometry(0.36, 0.46, 40)), this.ringMat, 0, 0.025, 0);
-    this.ring.rotation.x = -Math.PI / 2;
-    this.ring.castShadow = false;
+    this.colour = metal ? '#ff2a2a' : DOOR_YELLOW;
+    const flat = (m: THREE.Mesh) => {
+      m.rotation.x = -Math.PI / 2;
+      m.castShadow = m.receiveShadow = false;
+      m.renderOrder = 2;
+      return m;
+    };
+    // A soft glowing disc on the floor under it.
+    this.glowMat = new THREE.MeshBasicMaterial({ color: this.colour, transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
+    this.glow = flat(add(g, shape('switchGlow', () => new THREE.CircleGeometry(0.62, 40)), this.glowMat, 0, 0.02, 0));
+    // Ripples rolling outwards.
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.MeshBasicMaterial({ color: this.colour, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false });
+      this.ripples.push({ mesh: flat(add(g, shape('switchRipple', () => new THREE.RingGeometry(0.42, 0.52, 48)), m, 0, 0.03 + i * 0.002, 0)), mat: m });
+    }
+    this.burstMat = new THREE.MeshBasicMaterial({ color: '#5dff7a', transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+    this.burst = flat(add(g, shape('switchRipple', () => new THREE.RingGeometry(0.42, 0.52, 48)), this.burstMat, 0, 0.04, 0));
+
     if (metal) {
       // A steel post with hazard stripes and a big red mushroom button on top.
-      add(g, box(0.44, 0.08, 0.44, 0.03), mat('#4a5566', 0.4, 0.5), 0, 0.04, 0);
-      add(g, box(0.3, 0.42, 0.3, 0.04), mat('#8d9aa8', 0.35, 0.7), 0, 0.29, 0);
-      for (let i = 0; i < 3; i++) {
-        const stripe = add(g, block(0.31, 0.05, 0.31), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.5), 0, 0.14 + i * 0.07, 0);
-        stripe.rotation.y = 0.001;
-      }
-      this.buttonMat = new THREE.MeshStandardMaterial({ color: '#e82020', roughness: 0.3, emissive: '#600000' });
-      this.button = add(g, shape('redDome', () => new THREE.SphereGeometry(0.17, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), this.buttonMat, 0, 0.5, 0);
+      add(g, box(0.52, 0.08, 0.52, 0.03), mat('#4a5566', 0.4, 0.5), 0, 0.04, 0);
+      add(g, box(0.36, 0.5, 0.36, 0.04), mat('#9aa7b5', 0.4, 0.3), 0, 0.33, 0);
+      for (let i = 0; i < 4; i++) add(g, block(0.37, 0.05, 0.37), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.5), 0, 0.14 + i * 0.09, 0);
+      this.top = 0.58;
+      this.buttonMat = new THREE.MeshStandardMaterial({ color: '#e82020', roughness: 0.3, emissive: '#ff0000', emissiveIntensity: 0.5 });
+      this.button = add(g, shape('redDome', () => new THREE.SphereGeometry(0.22, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), this.buttonMat, 0, this.top, 0);
     } else {
       // A wooden plate with a big round yellow button: step on it.
-      add(g, cyl(0.34, 0.38, 0.06), mat('#8a5a34', 0.7), 0, 0.03, 0);
-      this.buttonMat = new THREE.MeshStandardMaterial({ color: DOOR_YELLOW, roughness: 0.35, emissive: '#4a3000' });
-      this.button = add(g, cyl(0.24, 0.26, 0.1), this.buttonMat, 0, 0.11, 0);
+      add(g, cyl(0.42, 0.46, 0.07), mat('#8a5a34', 0.7), 0, 0.035, 0);
+      this.top = 0.12;
+      this.buttonMat = new THREE.MeshStandardMaterial({ color: DOOR_YELLOW, roughness: 0.35, emissive: '#ffb000', emissiveIntensity: 0.5 });
+      this.button = add(g, cyl(0.31, 0.33, 0.12), this.buttonMat, 0, this.top, 0);
     }
+
+    // A bouncing arrow pointing down at it.
+    this.arrow = group(g, 0, 1.3, 0);
+    this.arrow.scale.setScalar(1.7);
+    const arrowMat = new THREE.MeshStandardMaterial({ color: this.colour, roughness: 0.4, emissive: this.colour, emissiveIntensity: 0.6 });
+    add(this.arrow, cyl(0.07, 0.07, 0.26), arrowMat, 0, 0.2, 0);
+    add(this.arrow, cyl(0.19, 0, 0.24), arrowMat, 0, -0.04, 0);
   }
 
   update(level: Level, t: number, dt: number): void {
     const pressed = this.metal ? level.exitOpen : level.innerOpen;
+    if (pressed && !this.wasPressed) this.burstAge = 0;
+    this.wasPressed = pressed;
     this.down = ease(this.down, pressed ? 1 : 0, 14, dt);
-    this.button.position.y = (this.metal ? 0.5 : 0.11) - this.down * (this.metal ? 0.07 : 0.06);
-    this.buttonMat.color.set(pressed ? '#3dcc5a' : this.metal ? '#e82020' : DOOR_YELLOW);
-    // A pulsing ring says "step here" until it's pressed.
-    const pulse = 0.5 + 0.5 * Math.sin(t * 4);
-    this.ring.visible = !pressed;
-    this.ring.scale.setScalar(1 + pulse * 0.25);
-    this.ringMat.opacity = 0.3 + pulse * 0.4;
+    this.button.position.y = this.top - this.down * 0.07;
+
+    // Breathing: the button glows brighter and dimmer.
+    const breath = 0.5 + 0.5 * Math.sin(t * 5);
+    this.buttonMat.color.set(pressed ? '#3dcc5a' : this.colour);
+    this.buttonMat.emissive.set(pressed ? '#1a8030' : this.colour);
+    this.buttonMat.emissiveIntensity = pressed ? 0.3 : 0.25 + breath * 0.75;
+
+    this.glow.visible = !pressed;
+    this.glowMat.opacity = 0.2 + breath * 0.35;
+    this.glow.scale.setScalar(0.9 + breath * 0.2);
+    this.ripples.forEach((rp, i) => {
+      const k = (t * 0.7 + i / this.ripples.length) % 1;
+      rp.mesh.visible = !pressed;
+      rp.mesh.scale.setScalar(0.8 + k * 2.6);
+      rp.mat.opacity = (1 - k) * 0.85;
+    });
+    this.arrow.visible = !pressed;
+    this.arrow.position.y = (this.metal ? 1.5 : 1.15) + Math.abs(Math.sin(t * 4)) * 0.25;
+    this.arrow.rotation.y = t * 2;
+
+    // Pressed: one big green ring bursting out.
+    this.burstAge += dt;
+    const k = Math.min(1, this.burstAge / 0.7);
+    this.burst.visible = k < 1;
+    this.burst.scale.setScalar(1 + k * 5);
+    this.burstMat.opacity = (1 - k) * 0.9;
   }
 }
 
