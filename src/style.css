@@ -207,18 +207,41 @@ a.btn {
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%) rotate(-6deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: busted 0.35s ease-out;
+}
+
+/* Whoever caught you, in a round frame. */
+.busted-face {
+  width: clamp(110px, 26vw, 170px);
+  height: clamp(110px, 26vw, 170px);
+  border-radius: 50%;
+  border: 5px solid var(--ink);
+  background: #ffe9a8;
+  box-shadow: 0 6px 0 var(--ink);
+  margin-bottom: -6px;
+}
+
+.busted-face.hidden {
+  display: none;
+}
+
+.busted-word {
+  transform: rotate(-6deg);
   font-size: clamp(48px, 12vw, 96px);
   font-weight: 900;
   color: #ef4b4b;
   -webkit-text-stroke: 3px var(--ink);
   text-shadow: 0 6px 0 var(--ink);
-  animation: busted 0.35s ease-out;
 }
 
 @keyframes busted {
   from {
-    transform: translate(-50%, -50%) rotate(-6deg) scale(2);
+    transform: translate(-50%, -50%) scale(2);
     opacity: 0;
   }
 }

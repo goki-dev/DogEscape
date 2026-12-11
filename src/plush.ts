@@ -73,7 +73,7 @@ function furry(parent: THREE.Object3D, fur: (typeof FUR)[FurKind], colours: THRE
   const g = group(parent, 0, y, 0);
   add(g, pill(r, len), mat(fur.base, 1));
   const rnd = seeded(seed);
-  const n = Math.round((len + r * 2) * r * 9000);
+  const n = Math.round((len + r * 2) * r * 7500);
   const hairs: Hair[] = [];
   for (let i = 0; i < n; i++) {
     const a = rnd() * Math.PI * 2;
@@ -82,7 +82,7 @@ function furry(parent: THREE.Object3D, fur: (typeof FUR)[FurKind], colours: THRE
     const rr = over > 0 ? r * Math.sqrt(Math.max(0, 1 - (over / r) ** 2)) : r;
     const p = new THREE.Vector3(Math.cos(a) * rr, h, Math.sin(a) * rr);
     const nrm = over > 0 ? new THREE.Vector3(p.x, Math.sign(h) * over, p.z).normalize() : new THREE.Vector3(p.x, 0, p.z).normalize();
-    hairs.push({ p, n: nrm, len: 0.06 });
+    hairs.push({ p, n: nrm, len: 0.04 });
   }
   strands(g, hairs, colours, rnd);
 }
@@ -152,7 +152,7 @@ export function buildPlush(parent: THREE.Object3D, kind: FurKind, seed: number):
   // Fur all over it; just short fuzz on the face, so the eyes and smile stay clear.
   const rnd = seeded(seed * 7 + 99);
   const hairs: Hair[] = [];
-  for (let i = 0; i < 2600; i++) {
+  for (let i = 0; i < 2200; i++) {
     const t = rnd();
     const p2 = OUTLINE.getPointAt(t);
     const tan = OUTLINE.getTangentAt(t);
@@ -161,7 +161,7 @@ export function buildPlush(parent: THREE.Object3D, kind: FurKind, seed: number):
     if (face && rnd() < 0.85) continue;
     const p = new THREE.Vector3(Math.cos(ang) * p2.x, p2.y, Math.sin(ang) * p2.x * HEAD_DEPTH);
     const n = new THREE.Vector3(Math.cos(ang) * tan.y, -tan.x, (Math.sin(ang) * tan.y) / HEAD_DEPTH).normalize();
-    hairs.push({ p, n, len: face ? 0.02 : 0.07 });
+    hairs.push({ p, n, len: face ? 0.015 : 0.05 });
   }
   strands(head, hairs, colours, rnd);
   // Big round eyes up in the wide part.

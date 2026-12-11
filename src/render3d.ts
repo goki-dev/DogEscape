@@ -367,7 +367,7 @@ class WatcherModel {
   readonly root: THREE.Group;
   private readonly legs: THREE.Group[];
   private readonly arms: THREE.Group[];
-  private readonly head: THREE.Group;
+  readonly head: THREE.Group;
   private grab = 0;
 
   /** `seed`: picks the fur colour, so each watcher in each level keeps its own. */
@@ -967,6 +967,14 @@ export class Scene3D {
   private dog: DogModel;
   private peek: ReturnType<typeof beagleHead>;
   private watchers: WatcherModel[] = [];
+  /** A close-up of whoever caught the dog, for the "Busted!" banner. */
+  private portrait: HTMLCanvasElement | null = null;
+  private readonly portraitCam = new THREE.PerspectiveCamera(34, 1, 0.05, 20);
+
+  /** Where to draw the catcher's face when the dog is caught. */
+  setPortrait(canvas: HTMLCanvasElement): void {
+    this.portrait = canvas;
+  }
   private cones: Cone[] = [];
   private doors: ExitDoor[] = [];
   private cabinets: Cabinet[] = [];
@@ -1033,8 +1041,46 @@ export class Scene3D {
       if (game.level !== this.level) this.reset(game);
       this.fit(game.level, frame);
       this.animate(game, dt);
+      if (game.state === 'caught' && game.catcher) this.drawPortrait(game);
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Film the catcher's face from just in front of it, into a corner of the canvas, and copy
+   * that into the portrait frame. The full scene is drawn over the corner straight after.
+   */
+  private drawPortrait(game: Game): void {
+    const out = this.portrait;
+    const i = game.watchers.indexOf(game.catcher!);
+    const model = this.watchers[i];
+    if (!out || !model || out.clientWidth === 0) return;
+    const size = Math.round(out.clientWidth);
+    const dpr = this.renderer.getPixelRatio();
+    if (out.width !== Math.round(size * dpr)) {
+      out.width = Math.round(size * dpr);
+      out.height = Math.round(size * dpr);
+    }
+    const w = game.catcher!;
+    const head = model.head.getWorldPosition(new THREE.Vector3());
+    const fx = Math.cos(w.face * DEG);
+    const fz = Math.sin(w.face * DEG);
+    this.portraitCam.position.set(head.x + fx * 2.1, head.y + 0.2, head.z + fz * 2.1);
+    this.portraitCam.lookAt(head.x, head.y + 0.02, head.z);
+    this.portraitCam.updateProjectionMatrix();
+    const r = this.renderer;
+    r.setScissorTest(true);
+    r.setViewport(0, 0, size, size);
+    r.setScissor(0, 0, size, size);
+    r.render(this.scene, this.portraitCam);
+    r.setScissorTest(false);
+    const full = r.getSize(new THREE.Vector2());
+    r.setViewport(0, 0, full.x, full.y);
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      const px = Math.round(size * dpr);
+      ctx.drawImage(r.domElement, 0, r.domElement.height - px, px, px, 0, 0, out.width, out.height);
+    }
   }
 
   /** The lawn's colour for the time of day. (The lights never change: the house has a roof.) */

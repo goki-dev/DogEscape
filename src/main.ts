@@ -32,6 +32,7 @@ const ctx = canvas.getContext('2d')!;
 let scene3d: Scene3D | null = null;
 try {
   scene3d = new Scene3D($<HTMLCanvasElement>('scene'));
+  scene3d.setPortrait($<HTMLCanvasElement>('busted-face'));
 } catch (err) {
   console.warn('No WebGL, using the flat view', err);
   $('scene').remove();
@@ -117,6 +118,8 @@ function onRestarted(): void {
 
 function onCaught(): void {
   const el = $('busted');
+  // The catcher's face, when it was a watcher (and there's a 3D view to film it in).
+  $('busted-face').classList.toggle('hidden', !scene3d || !game.catcher);
   el.classList.remove('hidden');
   // Restart the pop animation.
   el.style.animation = 'none';
