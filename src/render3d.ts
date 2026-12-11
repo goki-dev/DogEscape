@@ -489,7 +489,9 @@ class ExitDoor {
     this.z = z;
     this.root = group(parent, x, 0, z);
     this.root.rotation.y = turn;
-    const doorH = 1.15;
+    // Tall enough that the dog (even wearing the plant) walks through without its head poking the frame.
+    const doorH = 1.75;
+    const k = doorH / 1.15;
     const frame = mat('#8a5a34', 0.6);
     // A metal exit door is grey steel with a red lamp over it, until its red switch is pressed.
     const metal = !!lock;
@@ -514,9 +516,9 @@ class ExitDoor {
       const leaf = group(hinge, -s * (leafW / 2), 0, 0);
       add(leaf, box(leafW, doorH - 0.04, 0.1, 0.03), green, 0, doorH / 2, 0);
       for (const side of [-1, 1]) {
-        add(leaf, box(leafW * 0.7, 0.36, 0.04, 0.02), panel, 0, 0.74, side * 0.06);
-        add(leaf, box(leafW * 0.7, 0.34, 0.04, 0.02), panel, 0, 0.32, side * 0.06);
-        add(leaf, ball(0.055), gold(), -s * (leafW / 2 - 0.12), 0.55, side * 0.08);
+        add(leaf, box(leafW * 0.7, 0.36 * k, 0.04, 0.02), panel, 0, 0.74 * k, side * 0.06);
+        add(leaf, box(leafW * 0.7, 0.34 * k, 0.04, 0.02), panel, 0, 0.32 * k, side * 0.06);
+        add(leaf, ball(0.055), gold(), -s * (leafW / 2 - 0.12), 0.55 * k, side * 0.08);
       }
       this.leaves.push(hinge);
     }
