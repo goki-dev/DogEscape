@@ -13,14 +13,19 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
 - **Cabinets**: walk in and nobody can see you.
 - **Plant disguise**: pick up the little plant, then stand still to turn into a pot plant.
   Watchers ignore you even when you're right in front of them, until you move.
+- **Toys and travel boxes** lie about the floor. They do nothing, but they bounce, roll and squeak when anyone walks into them.
+- **Box stacks** hide you from the grown-ups. Run into one and it topples over into loose boxes, so it can't hide you any more.
+- **Lasers**: touch a red beam and you're zapped. Lean on a **metal crate** to push it one tile, and push it into the beam to block it.
+  Once a crate blocks a laser, the beam holds it there.
 - **R** restarts the level, **P** / **Esc** pauses.
 
 ## Levels
 
 Levels live in [src/levels.ts](src/levels.ts): a tile map plus a list of watchers. The legend is at the top of that file.
 Watchers can stand still, look around, spin, or walk back and forth along a path.
+Add `SHOW=12` to `npm run check` to print a winning route for level 12.
 
-`npm run check` proves every level can be beaten. It searches through space and time against the
+`npm run check` proves every level can be beaten (crate pushes, toppled box stacks and lasers included). It searches through space and time against the
 real watcher code, and says which levels need the plant disguise. It also checks that standing
 still on the start spot is always safe, so players have time to look around and plan.
 

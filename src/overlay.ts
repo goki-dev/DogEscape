@@ -52,6 +52,15 @@ export function drawOverlay(
     label(ctx, text, p.x, y + r * 0.05, r * 1.4, caught ? '#ffffff' : INK);
   }
 
+  // Ran into a laser.
+  if (game.state === 'caught' && game.zapped) {
+    const p = project(game.dog.x, 1.5, game.dog.y);
+    const r = p.tile * 0.5;
+    const y = p.y + Math.sin(game.time * 20) * p.tile * 0.03;
+    disc(ctx, p.x, y, r, '#ef4b4b', p.tile);
+    label(ctx, 'Zap!', p.x, y + r * 0.05, r * 0.75, '#ffffff');
+  }
+
   const dog = game.dog;
   if (dog.hasPlant && !dog.hidden && dog.disguise > 0 && dog.disguise < 1) {
     const p = project(dog.x, 1.9, dog.y);

@@ -15,18 +15,43 @@ const DEFAULT_FOV = 60;
 const DEG = Math.PI / 180;
 
 // --- Tiles --------------------------------------------------------------------
-const SOLID = new Set(['#', ' ', 'B', 'C', 'T', 'P']);
+/** Laser emitters sit in walls and shine the way their arrow points. */
+export const LASER_DIRS: Record<string, [number, number]> = { '>': [1, 0], '<': [-1, 0], v: [0, 1], '^': [0, -1] };
+const WALLS = new Set(['#', ...Object.keys(LASER_DIRS)]);
+/** A wall tile (plain, or with a laser in it). */
+export const isWall = (t: string): boolean => WALLS.has(t);
+/** Things the dog can't walk through. Box stacks (X) aren't here: the dog bursts through them. */
+const SOLID = new Set([...WALLS, ' ', 'B', 'C', 'T', 'P', 'M']);
+/** Things loose toys bounce off. */
+const PROP_SOLID = new Set([...SOLID, 'X', 'E', 'H']);
+/** Things that stop a laser beam. */
+const BEAM_STOP = new Set([...SOLID, 'X', 'E', 'H']);
 /** Walls are thin strips along the middle of their tiles, so rooms get the rest. */
 export const WALL_HALF = 0.2;
 
 /** A solid box: [left, top, right, bottom]. */
 export type Rect = [number, number, number, number];
 
+const BEAM_R = 0.05; // half the thickness of a laser beam
+
+export interface Beam {
+  c: number; // the emitter's tile
+  r: number;
+  dir: [number, number];
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  stop: [number, number]; // the tile that stops it
+}
+
 export class Level {
   readonly cols: number;
   readonly rows: number;
   readonly tiles: string[][];
   readonly start = { x: 0, y: 0 };
+  /** Loose toys and travel boxes on the floor at the start. */
+  readonly clutter: { kind: 'toy' | 'case'; x: number; y: number; n: number }[] = [];
 
   constructor(readonly def: LevelDef) {
     this.rows = def.map.length;
@@ -38,6 +63,10 @@ export class Level {
         if (this.tiles[r][c] === 'S') {
           this.start.x = c + 0.5;
           this.start.y = r + 0.5;
+          this.tiles[r][c] = '.';
+        } else if (this.tiles[r][c] === 'o' || this.tiles[r][c] === 'x') {
+          const kind = this.tiles[r][c] === 'o' ? 'toy' : 'case';
+          this.clutter.push({ kind, x: c + 0.5, y: r + 0.5, n: c * 7 + r * 3 });
           this.tiles[r][c] = '.';
         }
       }
@@ -62,18 +91,73 @@ export class Level {
     const mx = c + 0.5;
     const my = r + 0.5;
     const rects: Rect[] = [[mx - h, my - h, mx + h, my + h]];
-    if (this.at(c - 1, r) === '#') rects.push([c, my - h, mx, my + h]);
-    if (this.at(c + 1, r) === '#') rects.push([mx, my - h, c + 1, my + h]);
-    if (this.at(c, r - 1) === '#') rects.push([mx - h, r, mx + h, my]);
-    if (this.at(c, r + 1) === '#') rects.push([mx - h, my, mx + h, r + 1]);
+    if (isWall(this.at(c - 1, r))) rects.push([c, my - h, mx, my + h]);
+    if (isWall(this.at(c + 1, r))) rects.push([mx, my - h, c + 1, my + h]);
+    if (isWall(this.at(c, r - 1))) rects.push([mx - h, r, mx + h, my]);
+    if (isWall(this.at(c, r + 1))) rects.push([mx - h, my, mx + h, r + 1]);
     return rects;
   }
 
   /** The solid parts of a tile. */
   solidRects(c: number, r: number): Rect[] {
     const t = this.at(c, r);
-    if (t === '#') return this.wallRects(c, r);
+    if (isWall(t)) return this.wallRects(c, r);
     return SOLID.has(t) ? [[c, r, c + 1, r + 1]] : [];
+  }
+
+  /** The parts of a tile that loose toys bounce off. */
+  propRects(c: number, r: number): Rect[] {
+    const t = this.at(c, r);
+    if (isWall(t)) return this.wallRects(c, r);
+    if (t === 'X') return [[c + 0.06, r + 0.06, c + 0.94, r + 0.94]];
+    return PROP_SOLID.has(t) ? [[c, r, c + 1, r + 1]] : [];
+  }
+
+  /** A crate blocking a laser is held there by the beam, so it can't be pushed past by mistake. */
+  crateLocked(c: number, r: number): boolean {
+    return this.beams().some((b) => b.stop[0] === c && b.stop[1] === r);
+  }
+
+  /** Can a metal crate be pushed onto this tile? */
+  crateCanEnter(c: number, r: number): boolean {
+    const t = this.at(c, r);
+    return t === '.' || t === 'r';
+  }
+
+  /** The laser beams, from each emitter to whatever stops them (walls, furniture, crates, box stacks). */
+  beams(): Beam[] {
+    const out: Beam[] = [];
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const dir = LASER_DIRS[this.at(c, r)];
+        if (!dir) continue;
+        const [dx, dy] = dir;
+        let k = 1;
+        while (k < 100 && !BEAM_STOP.has(this.at(c + dx * k, r + dy * k))) k++;
+        // Stop at the near face of a thin wall strip, or of whatever else is in the way.
+        const back = isWall(this.at(c + dx * k, r + dy * k)) ? 0.5 - WALL_HALF : 0;
+        out.push({
+          c,
+          r,
+          dir,
+          x0: c + 0.5 + dx * WALL_HALF,
+          y0: r + 0.5 + dy * WALL_HALF,
+          x1: c + 0.5 + dx * (k - 0.5 + back),
+          y1: r + 0.5 + dy * (k - 0.5 + back),
+          stop: [c + dx * k, r + dy * k],
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Does a circle at (x, y) with this radius touch a laser beam? */
+  laserAt(x: number, y: number, radius: number, beams = this.beams()): boolean {
+    return beams.some((b) => {
+      const px = Math.max(Math.min(b.x0, b.x1), Math.min(x, Math.max(b.x0, b.x1)));
+      const py = Math.max(Math.min(b.y0, b.y1), Math.min(y, Math.max(b.y0, b.y1)));
+      return Math.hypot(x - px, y - py) < radius + BEAM_R;
+    });
   }
 
   blocksSight(x: number, y: number): boolean {
@@ -81,7 +165,9 @@ export class Level {
     const r = Math.floor(y);
     const t = this.at(c, r);
     if (t === ' ' || t === 'B') return true;
-    if (t !== '#') return false;
+    // A tall stack of moving boxes hides you, until you knock it over.
+    if (t === 'X') return x > c + 0.06 && x < c + 0.94 && y > r + 0.06 && y < r + 0.94;
+    if (!isWall(t)) return false;
     return this.wallRects(c, r).some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   }
 
@@ -266,6 +352,66 @@ export class Dog {
   }
 }
 
+// --- Clutter: loose toys and boxes that get knocked about -----------------------
+export type PropKind = 'ball' | 'blocks' | 'duck' | 'car' | 'box' | 'case';
+
+const PROP_INFO: Record<PropKind, { r: number; bounce: number; drag: number }> = {
+  ball: { r: 0.2, bounce: 0.8, drag: 0.9 }, // rolls a long way
+  blocks: { r: 0.2, bounce: 0.35, drag: 4 },
+  duck: { r: 0.19, bounce: 0.45, drag: 3 },
+  car: { r: 0.2, bounce: 0.4, drag: 1.6 }, // rolls on its wheels
+  box: { r: 0.22, bounce: 0.25, drag: 5 },
+  case: { r: 0.24, bounce: 0.2, drag: 6 },
+};
+const TOYS: PropKind[] = ['ball', 'blocks', 'duck', 'car'];
+const GRAVITY = 14;
+
+export class Prop {
+  vx = 0;
+  vy = 0;
+  z = 0; // height off the floor, for little hops
+  vz = 0;
+  angle: number; // which way it's turned, radians
+  spin = 0;
+  readonly r: number;
+  readonly bounce: number;
+  readonly drag: number;
+  hitCool = 0; // seconds until it may make another bump sound
+
+  constructor(
+    readonly kind: PropKind,
+    public x: number,
+    public y: number,
+    readonly variant: number,
+  ) {
+    const info = PROP_INFO[kind];
+    this.r = info.r;
+    this.bounce = info.bounce;
+    this.drag = info.drag;
+    this.angle = (variant * 1.37) % (Math.PI * 2);
+  }
+}
+
+/** A heavy metal crate. Push it a whole tile at a time; it stops laser beams. */
+export class Crate {
+  x: number; // where it's drawn: slides towards its tile
+  y: number;
+  constructor(
+    public c: number,
+    public r: number,
+  ) {
+    this.x = c + 0.5;
+    this.y = r + 0.5;
+  }
+
+  get sliding(): boolean {
+    return Math.abs(this.x - (this.c + 0.5)) > 0.01 || Math.abs(this.y - (this.r + 0.5)) > 0.01;
+  }
+}
+
+const CRATE_SPEED = 5; // tiles per second while sliding
+const PUSH_TIME = 0.12; // seconds leaning on a crate before it moves
+
 // --- Game ---------------------------------------------------------------------
 export type GameState = 'menu' | 'playing' | 'paused' | 'caught' | 'won';
 
@@ -276,6 +422,10 @@ export class Game {
   dog = new Dog();
   watchers: Watcher[] = [];
   catcher: Watcher | null = null;
+  /** Caught by a laser beam rather than a watcher. */
+  zapped = false;
+  props: Prop[] = [];
+  crates: Crate[] = [];
   time = 0;
   stateTime = 0;
   /** How alarmed the most alarmed watcher is, 0..1. */
@@ -283,6 +433,9 @@ export class Game {
 
   private moveX = 0;
   private moveY = 0;
+  private pushTime = 0;
+  private bumped = false; // already clunked against a crate that won't move
+  private watcherPrev: { x: number; y: number }[] = [];
 
   constructor(
     private readonly sound: Sound,
@@ -304,7 +457,18 @@ export class Game {
     this.dog.x = this.level.start.x;
     this.dog.y = this.level.start.y;
     this.watchers = this.level.def.watchers.map((w, i) => new Watcher(w, i));
+    this.watcherPrev = this.watchers.map((w) => ({ x: w.x, y: w.y }));
+    this.props = this.level.clutter.map(({ kind, x, y, n }) => {
+      const k = kind === 'toy' ? TOYS[n % TOYS.length] : n % 3 === 0 ? 'case' : 'box';
+      return new Prop(k, x, y, n);
+    });
+    this.crates = [];
+    for (let r = 0; r < this.level.rows; r++) {
+      for (let c = 0; c < this.level.cols; c++) if (this.level.at(c, r) === 'M') this.crates.push(new Crate(c, r));
+    }
+    this.pushTime = 0;
     this.catcher = null;
+    this.zapped = false;
     this.alarm = 0;
     this.state = 'playing';
     this.stateTime = 0;
@@ -337,20 +501,262 @@ export class Game {
   update(dt: number): void {
     this.time += dt;
     this.stateTime += dt;
+    if (dt <= 0) return;
     if (this.state === 'paused' || this.state === 'menu') return;
 
+    this.updateCrates(dt);
     if (this.state === 'caught') {
+      this.updateProps(dt, 0, 0);
       if (this.stateTime >= CAUGHT_PAUSE) this.restart();
       return;
     }
     if (this.state === 'won') {
       this.dog.wag += dt * 18;
+      this.updateProps(dt, 0, 0);
       return;
     }
 
+    const x0 = this.dog.x;
+    const y0 = this.dog.y;
     this.updateDog(dt);
     for (const w of this.watchers) w.update(dt);
+    this.updateProps(dt, (this.dog.x - x0) / dt, (this.dog.y - y0) / dt);
+    if (this.state !== 'playing') return;
+    if (this.level.laserAt(this.dog.x, this.dog.y, DOG_R * 0.8)) {
+      this.zap();
+      return;
+    }
     this.updateSight(dt);
+  }
+
+  private zap(): void {
+    this.zapped = true;
+    this.catcher = null;
+    this.dog.disguise = 0;
+    this.state = 'caught';
+    this.stateTime = 0;
+    this.sound.zap();
+    this.events.caught();
+  }
+
+  // --- Crates ---
+
+  private updateCrates(dt: number): void {
+    for (const k of this.crates) {
+      const tx = k.c + 0.5;
+      const ty = k.r + 0.5;
+      const step = CRATE_SPEED * dt;
+      k.x += Math.max(-step, Math.min(step, tx - k.x));
+      k.y += Math.max(-step, Math.min(step, ty - k.y));
+    }
+  }
+
+  /** Lean on a crate (straight at it) and it slides one tile, if there's room. */
+  private tryPush(dt: number): void {
+    const dog = this.dog;
+    const mx = this.moveX;
+    const my = this.moveY;
+    let dc = 0;
+    let dr = 0;
+    if (Math.abs(mx) > 0.4 && Math.abs(mx) > Math.abs(my) * 1.5) dc = Math.sign(mx);
+    else if (Math.abs(my) > 0.4 && Math.abs(my) > Math.abs(mx) * 1.5) dr = Math.sign(my);
+    const c = Math.floor(dog.x);
+    const r = Math.floor(dog.y);
+    const crate = dc || dr ? this.crates.find((k) => k.c === c + dc && k.r === r + dr && !k.sliding) : undefined;
+    // Touching its face, and lined up with it.
+    const gap = dc ? Math.abs((dc > 0 ? c + 1 : c) - dog.x) : Math.abs((dr > 0 ? r + 1 : r) - dog.y);
+    const off = dc ? Math.abs(dog.y - (r + 0.5)) : Math.abs(dog.x - (c + 0.5));
+    if (!crate || gap > DOG_R + 0.06 || off > 0.4) {
+      this.pushTime = 0;
+      this.bumped = false;
+      return;
+    }
+    this.pushTime += dt;
+    if (this.pushTime < PUSH_TIME) return;
+    const tc = crate.c + dc;
+    const tr = crate.r + dr;
+    const blocked =
+      this.level.crateLocked(crate.c, crate.r) ||
+      !this.level.crateCanEnter(tc, tr) || this.watchers.some((w) => Math.abs(w.x - (tc + 0.5)) < 0.9 && Math.abs(w.y - (tr + 0.5)) < 0.9);
+    if (blocked) {
+      if (!this.bumped) this.sound.bump();
+      this.bumped = true;
+      return;
+    }
+    this.level.tiles[crate.r][crate.c] = '.';
+    this.level.tiles[tr][tc] = 'M';
+    crate.c = tc;
+    crate.r = tr;
+    this.pushTime = 0;
+    this.sound.scrape();
+    // Line the dog up behind it, so the next push goes straight.
+    if (dc) dog.y += (r + 0.5 - dog.y) * 0.5;
+    else dog.x += (c + 0.5 - dog.x) * 0.5;
+  }
+
+  // --- Box stacks ---
+
+  /** Knock over any box stack the dog runs into: it tumbles into loose boxes. */
+  private breakStacks(): void {
+    const dog = this.dog;
+    for (let r = Math.floor(dog.y - DOG_R); r <= Math.floor(dog.y + DOG_R); r++) {
+      for (let c = Math.floor(dog.x - DOG_R); c <= Math.floor(dog.x + DOG_R); c++) {
+        if (this.level.at(c, r) !== 'X') continue;
+        const nx = Math.max(c + 0.1, Math.min(dog.x, c + 0.9));
+        const ny = Math.max(r + 0.1, Math.min(dog.y, r + 0.9));
+        if (Math.hypot(dog.x - nx, dog.y - ny) >= DOG_R) continue;
+        this.level.tiles[r][c] = '.';
+        // Away from the dog, in a spray.
+        const away = Math.atan2(r + 0.5 - dog.y, c + 0.5 - dog.x);
+        for (let i = 0; i < 3; i++) {
+          const a = away + (i - 1) * 0.7 + (Math.random() - 0.5) * 0.4;
+          const p = new Prop(i === 1 ? 'case' : 'box', c + 0.5 + Math.cos(a) * 0.15, r + 0.5 + Math.sin(a) * 0.15, c * 5 + r * 11 + i);
+          const sp = 2.2 + Math.random() * 1.5;
+          p.vx = Math.cos(a) * sp;
+          p.vy = Math.sin(a) * sp;
+          p.z = 0.3 + i * 0.3;
+          p.vz = 2 + Math.random() * 1.5;
+          p.spin = (Math.random() - 0.5) * 12;
+          this.props.push(p);
+        }
+        this.sound.crash();
+      }
+    }
+  }
+
+  // --- Loose toys ---
+
+  /** Knock the toys about: pushed by the dog and the grown-ups, bouncing off walls and each other. */
+  private updateProps(dt: number, dogVx: number, dogVy: number): void {
+    const props = this.props;
+    const level = this.level;
+    // Movers: the dog (not while hiding) and the watchers, with their speeds.
+    const movers: { x: number; y: number; vx: number; vy: number; r: number }[] = [];
+    if (!this.dog.hidden && !this.dog.isPlant) movers.push({ x: this.dog.x, y: this.dog.y, vx: dogVx, vy: dogVy, r: DOG_R });
+    this.watchers.forEach((w, i) => {
+      const prev = this.watcherPrev[i];
+      movers.push({ x: w.x, y: w.y, vx: (w.x - prev.x) / dt, vy: (w.y - prev.y) / dt, r: 0.28 });
+      prev.x = w.x;
+      prev.y = w.y;
+    });
+
+    for (const p of props) {
+      p.hitCool = Math.max(0, p.hitCool - dt);
+      // Hops.
+      if (p.z > 0 || p.vz > 0) {
+        p.vz -= GRAVITY * dt;
+        p.z += p.vz * dt;
+        if (p.z <= 0) {
+          p.z = 0;
+          p.vz = p.vz < -1.5 ? -p.vz * 0.35 : 0;
+        }
+      }
+      // Slide, slowing down (much less while in the air).
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const slow = Math.exp(-(p.z > 0 ? 0.3 : p.drag) * dt);
+      p.vx *= slow;
+      p.vy *= slow;
+      if (Math.hypot(p.vx, p.vy) < 0.03) p.vx = p.vy = 0;
+      p.angle += p.spin * dt;
+      p.spin *= Math.exp(-3 * dt);
+
+      // Shoved by the dog or a grown-up. They're far heavier, so only the toy moves.
+      for (const m of movers) {
+        const dx = p.x - m.x;
+        const dy = p.y - m.y;
+        const d = Math.hypot(dx, dy);
+        const min = p.r + m.r;
+        if (d >= min || d < 1e-6) continue;
+        const nx = dx / d;
+        const ny = dy / d;
+        p.x = m.x + nx * min;
+        p.y = m.y + ny * min;
+        const rel = (p.vx - m.vx) * nx + (p.vy - m.vy) * ny;
+        if (rel < 0) {
+          const kick = -(1 + p.bounce) * rel + 0.4;
+          p.vx += nx * kick;
+          p.vy += ny * kick;
+          // A glancing hit sets it spinning; a hard one makes it hop.
+          p.spin += ((m.vx * ny - m.vy * nx) / Math.max(0.2, p.r)) * 0.25;
+          if (kick > 2.5 && p.z === 0) p.vz = Math.min(2.5, kick * 0.35);
+          this.thud(p, kick);
+        }
+      }
+    }
+
+    // Toys bump into each other: equal masses, a bit springy.
+    for (let i = 0; i < props.length; i++) {
+      for (let j = i + 1; j < props.length; j++) {
+        const a = props[i];
+        const b = props[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const min = a.r + b.r;
+        if (d >= min || d < 1e-6) continue;
+        const nx = dx / d;
+        const ny = dy / d;
+        const push = (min - d) / 2;
+        a.x -= nx * push;
+        a.y -= ny * push;
+        b.x += nx * push;
+        b.y += ny * push;
+        const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rel < 0) {
+          const j2 = (-(1 + Math.min(a.bounce, b.bounce)) * rel) / 2;
+          a.vx -= nx * j2;
+          a.vy -= ny * j2;
+          b.vx += nx * j2;
+          b.vy += ny * j2;
+          this.thud(a, j2 * 2);
+        }
+      }
+    }
+
+    // Walls, furniture, crates and box stacks.
+    for (const p of props) {
+      for (let r = Math.floor(p.y - p.r); r <= Math.floor(p.y + p.r); r++) {
+        for (let c = Math.floor(p.x - p.r); c <= Math.floor(p.x + p.r); c++) {
+          for (const [x0, y0, x1, y1] of level.propRects(c, r)) {
+            const nx0 = Math.max(x0, Math.min(p.x, x1));
+            const ny0 = Math.max(y0, Math.min(p.y, y1));
+            let dx = p.x - nx0;
+            let dy = p.y - ny0;
+            let d = Math.hypot(dx, dy);
+            if (d >= p.r) continue;
+            if (d < 1e-6) {
+              // Centre inside (a crate slid onto it): out the short way.
+              const m = Math.min(p.x - x0, x1 - p.x, p.y - y0, y1 - p.y);
+              dx = m === p.x - x0 ? -1 : m === x1 - p.x ? 1 : 0;
+              dy = dx ? 0 : m === p.y - y0 ? -1 : 1;
+              p.x = dx ? (dx < 0 ? x0 : x1) + dx * p.r : p.x;
+              p.y = dy ? (dy < 0 ? y0 : y1) + dy * p.r : p.y;
+              d = 1;
+            } else {
+              p.x = nx0 + (dx / d) * p.r;
+              p.y = ny0 + (dy / d) * p.r;
+            }
+            const nx = dx / d;
+            const ny = dy / d;
+            const rel = p.vx * nx + p.vy * ny;
+            if (rel < 0) {
+              p.vx -= (1 + p.bounce) * rel * nx;
+              p.vy -= (1 + p.bounce) * rel * ny;
+              this.thud(p, -rel);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private thud(p: Prop, strength: number): void {
+    if (strength < 0.8 || p.hitCool > 0) return;
+    p.hitCool = 0.15;
+    if (p.kind === 'ball') this.sound.boing(strength);
+    else if (p.kind === 'duck') this.sound.squeak();
+    else this.sound.thump(strength, p.kind === 'box' || p.kind === 'case');
   }
 
   private updateDog(dt: number): void {
@@ -359,11 +765,13 @@ export class Game {
     dog.moving = speed > 0.08;
 
     if (dog.moving) {
+      this.tryPush(dt);
       const nx = dog.x + this.moveX * DOG_SPEED * dt;
       const ny = dog.y + this.moveY * DOG_SPEED * dt;
       const [x, y] = this.collide(nx, ny);
       dog.x = x;
       dog.y = y;
+      this.breakStacks();
       dog.face = Math.atan2(this.moveY, this.moveX) / DEG;
       if (Math.abs(this.moveX) > 0.15) dog.right = this.moveX > 0;
       dog.still = 0;
@@ -372,6 +780,7 @@ export class Game {
       if (dog.disguise > 0) dog.disguise = 0;
     } else {
       dog.still += dt;
+      this.pushTime = 0;
       dog.wag += dt * 4;
       if (dog.hasPlant && !dog.hidden && dog.disguise < 1) {
         const before = dog.disguise;

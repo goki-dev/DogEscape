@@ -2,22 +2,47 @@
 // the real watcher code. Stricter than the game (no grace period before
 // being spotted), so a level that passes here can be beaten in the game.
 // Run: npm run check
-import { Level, Watcher } from '../src/game';
+import { DOG_R, Level, Watcher } from '../src/game';
 import { LEVELS } from '../src/levels';
 
 const STEP = 0.34; // seconds per tile at the dog's speed (3 tiles per second)
 const MAX_TIME = 90;
 const STILL_STEPS = Math.ceil(0.5 / STEP); // steps standing still to become a plant
-const SOLID = new Set(['#', ' ', 'B', 'C', 'T', 'P']);
-
-type State = { c: number; r: number; plant: boolean; still: number; prev: State | null; t: number };
+// Metal crates (M) and box stacks (X) change as the dog plays, so they are part of each state:
+// where the crates are, and which stacks are knocked over.
+type State = { c: number; r: number; plant: boolean; still: number; crates: string[]; broken: string[]; prev: State | null; t: number };
 
 function solve(index: number, allowPlant: boolean): State | null {
   const level = new Level(LEVELS[index]);
   const watchers = level.def.watchers.map((w, i) => new Watcher(w, i));
-  const key = (s: State) => `${s.c},${s.r},${s.plant ? 1 : 0},${s.still}`;
+  // Knocked-over stacks aren't in the key: of two states that differ only there, the one with
+  // fewer stacks down is kept (more places to hide). That can miss a few solutions, but every
+  // solution it finds is real, so a level that passes can still be beaten.
+  const key = (s: State) => `${s.c},${s.r},${s.plant ? 1 : 0},${s.still}|${s.crates.join(';')}`;
+  const crates0: string[] = [];
+  const stacks0: string[] = [];
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      if (level.at(c, r) === 'M') crates0.push(`${c},${r}`);
+      if (level.at(c, r) === 'X') stacks0.push(`${c},${r}`);
+    }
+  }
+  const set = (k: string, t: string) => {
+    const [c, r] = k.split(',').map(Number);
+    level.tiles[r][c] = t;
+  };
+  // Every tile a crate has been on in any state, to clear before placing this state's crates.
+  const crateTiles = new Set(crates0);
+  /** Put the level's tiles the way they are in this state. */
+  const apply = (crates: string[], broken: string[]) => {
+    for (const k of crateTiles) set(k, '.');
+    for (const k of crates) crateTiles.add(k);
+    for (const k of stacks0) set(k, 'X');
+    for (const k of broken) set(k, '.');
+    for (const k of crates) set(k, 'M');
+  };
   let layer: State[] = [
-    { c: Math.floor(level.start.x), r: Math.floor(level.start.y), plant: false, still: 0, prev: null, t: 0 },
+    { c: Math.floor(level.start.x), r: Math.floor(level.start.y), plant: false, still: 0, crates: crates0, broken: [], prev: null, t: 0 },
   ];
 
   const seen = (x: number, y: number) => watchers.some((w) => w.inView(level, x, y) || Math.hypot(w.x - x, w.y - y) < 0.65);
@@ -40,8 +65,19 @@ function solve(index: number, allowPlant: boolean): State | null {
       for (const [dc, dr] of moves) {
         const c = s.c + dc;
         const r = s.r + dr;
+        apply(s.crates, s.broken);
         const tile = level.at(c, r);
-        if (SOLID.has(tile)) continue;
+        let crates = s.crates;
+        let broken = s.broken;
+        if (tile === 'M') {
+          // Push the crate one tile on, if there's room.
+          if (level.crateLocked(c, r) || !level.crateCanEnter(c + dc, r + dr)) continue;
+          crates = s.crates.map((k) => (k === `${c},${r}` ? `${c + dc},${r + dr}` : k)).sort();
+        } else if (tile === 'X') {
+          broken = [...s.broken, `${c},${r}`].sort();
+        } else if (level.solid(c, r)) continue;
+        apply(crates, broken);
+        const beams = level.beams();
         const moving = dc !== 0 || dr !== 0;
         const plant = s.plant || (allowPlant && tile === 'p');
         const still = moving ? 0 : Math.min(STILL_STEPS, s.still + 1);
@@ -54,12 +90,14 @@ function solve(index: number, allowPlant: boolean): State | null {
           const y = s.r + 0.5 + dr * k;
           const hidden = level.tileAt(x, y) === 'H';
           if (!hidden && !isPlant && seen(x, y)) ok = false;
+          if (level.laserAt(x, y, DOG_R * 0.8, beams)) ok = false;
         }
         at(sub - 1);
         if (!ok) continue;
-        const ns: State = { c, r, plant, still, prev: s, t: t + STEP };
+        const ns: State = { c, r, plant, still, crates, broken, prev: s, t: t + STEP };
         if (tile === 'E') return ns;
-        next.set(key(ns), ns);
+        const old = next.get(key(ns));
+        if (!old || ns.broken.length < old.broken.length) next.set(key(ns), ns);
       }
     }
     layer = [...next.values()];
@@ -77,6 +115,7 @@ function startSeenAt(index: number): number | null {
   const level = new Level(LEVELS[index]);
   const watchers = level.def.watchers.map((w, i) => new Watcher(w, i));
   const { x, y } = level.start;
+  if (level.laserAt(x, y, DOG_R)) return 0;
   const pts: [number, number][] = [[x, y]];
   for (let a = 0; a < 8; a++) pts.push([x + Math.cos((a * Math.PI) / 4) * 0.45, y + Math.sin((a * Math.PI) / 4) * 0.45]);
   const dt = 1 / 30;
@@ -94,6 +133,11 @@ let failed = false;
 LEVELS.forEach((def, i) => {
   const usesPlant = def.map.some((row) => row.includes('p'));
   const win = solve(i, true);
+  if (win && process.env.SHOW === String(i + 1)) {
+    const path: string[] = [];
+    for (let s: State | null = win; s; s = s.prev) path.unshift(`(${s.c},${s.r})${s.crates.length ? ' M' + s.crates.join(' ') : ''}`);
+    console.log(path.join('\n'));
+  }
   const line = `${String(i + 1).padStart(2)}. ${def.name.padEnd(18)} `;
   if (!win) {
     failed = true;

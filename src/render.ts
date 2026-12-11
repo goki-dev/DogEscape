@@ -1,4 +1,4 @@
-import { WALL_HALF, type Dog, type Game, type Level, type Watcher } from './game';
+import { isWall, LASER_DIRS, WALL_HALF, type Dog, type Game, type Level, type Prop, type Watcher } from './game';
 
 export interface View {
   dpr: number;
@@ -59,6 +59,9 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View): void
   drawWalls(ctx, level);
   drawExits(ctx, level, game);
   drawFurniture(ctx, level, game);
+  for (const p of game.props) drawProp(ctx, p);
+  for (const k of game.crates) crate(ctx, k.x - 0.5, k.y - 0.5);
+  drawLasers(ctx, level, game);
 
   // Characters, back to front, so whoever is lower on screen is in front.
   const actors: { y: number; draw: () => void }[] = game.watchers.map((w) => ({ y: w.y, draw: () => drawWatcher(ctx, w) }));
@@ -135,13 +138,13 @@ function drawWalls(ctx: CanvasRenderingContext2D, level: Level): void {
   const faces: [number, number, number, number][] = [];
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
-      if (level.at(c, r) !== '#') continue;
+      if (!isWall(level.at(c, r))) continue;
       for (const rect of level.wallRects(c, r)) {
         rects.push(rect);
         // Front face under the parts that run left-right, when there's floor below.
         const [x0, , x1, y1] = rect;
-        const flat = x1 - x0 > WALL_HALF * 2 + 1e-6 || level.at(c, r + 1) !== '#';
-        if (flat && r < level.rows - 1 && level.at(c, r + 1) !== '#') faces.push([x0, y1, x1, y1 + FACE]);
+        const flat = x1 - x0 > WALL_HALF * 2 + 1e-6 || !isWall(level.at(c, r + 1));
+        if (flat && r < level.rows - 1 && !isWall(level.at(c, r + 1))) faces.push([x0, y1, x1, y1 + FACE]);
       }
     }
   }
@@ -252,6 +255,77 @@ function drawFurniture(ctx: CanvasRenderingContext2D, level: Level, game: Game):
         const inside = dog.hidden && Math.floor(dog.x) === c && Math.floor(dog.y) === r;
         cabinet(ctx, c, r, inside, game.time);
       } else if (t === 'p') pickup(ctx, c, r, game.time);
+      else if (t === 'X') boxStack(ctx, c, r);
+    }
+  }
+}
+
+function boxStack(ctx: CanvasRenderingContext2D, c: number, r: number): void {
+  roundRect(ctx, c + 0.06, r + 0.3, 0.88, 0.62, 0.05, '#c99a5e', C.ink);
+  roundRect(ctx, c + 0.14, r - 0.15, 0.72, 0.48, 0.05, '#d4a66a', C.ink);
+  roundRect(ctx, c + 0.24, r - 0.52, 0.54, 0.4, 0.05, '#bb8b52', C.ink);
+  ctx.fillStyle = '#e8d6a8';
+  ctx.fillRect(c + 0.45, r + 0.3, 0.1, 0.62);
+  ctx.fillRect(c + 0.45, r - 0.15, 0.1, 0.48);
+}
+
+function crate(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  roundRect(ctx, x + 0.07, y + 0.07, 0.86, 0.86, 0.08, '#8fa3b8', C.ink);
+  roundRect(ctx, x + 0.2, y + 0.2, 0.6, 0.6, 0.05, '#ffcf4a', C.ink);
+  ctx.strokeStyle = '#2a2a2a';
+  ctx.lineWidth = 0.08;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) line(ctx, x + 0.25 + i * 0.18, y + 0.75, x + 0.4 + i * 0.18, y + 0.25);
+  ctx.stroke();
+}
+
+const TOY_COLOURS = ['#e8557a', '#4f86ec', '#ffd166', '#2fae86', '#8d63d6', '#ff8a3d'];
+
+function drawProp(ctx: CanvasRenderingContext2D, p: Prop): void {
+  const y = p.y - p.z;
+  const col = TOY_COLOURS[p.variant % TOY_COLOURS.length];
+  ctx.save();
+  ctx.translate(p.x, y);
+  ctx.rotate(p.angle);
+  if (p.kind === 'ball') {
+    ring(ctx, 0, 0, p.r, '#ffffff', C.ink);
+    ring(ctx, 0, 0, p.r * 0.55, col);
+  } else if (p.kind === 'duck') {
+    ring(ctx, 0, 0, p.r, '#ffd23f', C.ink);
+    ring(ctx, p.r * 0.8, 0, p.r * 0.3, '#ff8a3d');
+  } else {
+    const w = p.r * (p.kind === 'case' ? 2 : 1.6);
+    const h = p.r * (p.kind === 'case' ? 1.3 : 1.6);
+    const fill = p.kind === 'box' ? '#c99a5e' : col;
+    roundRect(ctx, -w / 2, -h / 2, w, h, 0.04, fill, C.ink);
+    if (p.kind === 'box') {
+      ctx.fillStyle = '#e8d6a8';
+      ctx.fillRect(-0.04, -h / 2, 0.08, h);
+    }
+  }
+  ctx.restore();
+}
+
+function drawLasers(ctx: CanvasRenderingContext2D, level: Level, game: Game): void {
+  const flash = game.state === 'caught' && game.zapped && Math.sin(game.time * 40) > 0;
+  for (const b of level.beams()) {
+    ctx.strokeStyle = 'rgba(255, 60, 60, 0.35)';
+    ctx.lineWidth = 0.18;
+    ctx.beginPath();
+    line(ctx, b.x0, b.y0, b.x1, b.y1);
+    ctx.stroke();
+    ctx.strokeStyle = flash ? '#ffffff' : '#ff2a2a';
+    ctx.lineWidth = 0.06;
+    ctx.beginPath();
+    line(ctx, b.x0, b.y0, b.x1, b.y1);
+    ctx.stroke();
+  }
+  for (let r = 0; r < level.rows; r++) {
+    for (let c = 0; c < level.cols; c++) {
+      const d = LASER_DIRS[level.at(c, r)];
+      if (!d) continue;
+      ring(ctx, c + 0.5 + d[0] * WALL_HALF, r + 0.5 + d[1] * WALL_HALF, 0.2, '#4a5566', C.ink);
+      ring(ctx, c + 0.5 + d[0] * WALL_HALF, r + 0.5 + d[1] * WALL_HALF, 0.09, '#ff2a2a');
     }
   }
 }

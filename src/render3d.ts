@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Dog, Game, Level, Watcher } from './game';
+import { isWall, LASER_DIRS, WALL_HALF, type Crate, type Dog, type Game, type Level, type Prop, type Watcher } from './game';
 import type { LevelDef } from './levels';
 
 const DEG = Math.PI / 180;
@@ -211,12 +211,12 @@ class Poof {
   private age = 99;
   private static readonly TIME = 0.75;
 
-  constructor(parent: THREE.Object3D) {
+  constructor(parent: THREE.Object3D, color = '#f7f4ee') {
     this.root = group(parent);
     this.root.visible = false;
     for (let i = 0; i < 18; i++) {
       const m = new THREE.MeshStandardMaterial({
-        color: '#f7f4ee',
+        color,
         emissive: '#ffffff',
         emissiveIntensity: 0.3,
         roughness: 1,
@@ -602,6 +602,192 @@ class Cabinet {
   }
 }
 
+// --- Clutter, crates and lasers ----------------------------------------------------
+
+/** A cardboard box with a strip of tape over the top. */
+function cardboard(parent: THREE.Object3D, w: number, h: number, d: number, n: number): void {
+  const shades = ['#c99a5e', '#d4a66a', '#bb8b52'];
+  add(parent, box(w, h, d, 0.025), mat(shades[n % 3], 0.95));
+  add(parent, block(w + 0.01, 0.012, 0.12), mat('#e8d6a8', 0.5), 0, h / 2, 0);
+  add(parent, block(0.012, h * 0.5, 0.12), mat('#e8d6a8', 0.5), w / 2, h / 4, 0);
+}
+
+const TOY_COLOURS = ['#e8557a', '#4f86ec', '#ffd166', '#2fae86', '#8d63d6', '#ff8a3d'];
+
+/** One loose toy or travel box. */
+class PropModel {
+  readonly root: THREE.Group;
+  private readonly inner: THREE.Group;
+  private readonly roll = new THREE.Quaternion();
+
+  constructor(parent: THREE.Object3D, readonly prop: Prop) {
+    this.root = group(parent);
+    this.inner = group(this.root);
+    const g = this.inner;
+    const n = prop.variant;
+    const col = (k: number) => mat(TOY_COLOURS[(n + k) % TOY_COLOURS.length], 0.5);
+    switch (prop.kind) {
+      case 'ball': {
+        // A beach ball: coloured bands round a white ball.
+        add(g, ball(0.15), mat('#ffffff', 0.4));
+        for (let i = 0; i < 3; i++) {
+          const band = add(g, shape('ballBand', () => new THREE.SphereGeometry(0.152, 20, 12, 0, Math.PI / 3)), col(i * 2));
+          band.rotation.y = (i * Math.PI * 2) / 3;
+        }
+        break;
+      }
+      case 'blocks': {
+        add(g, box(0.24, 0.24, 0.24, 0.03), col(0), 0, 0.12, 0);
+        const top = add(g, box(0.18, 0.18, 0.18, 0.03), col(1), 0.02, 0.33, 0);
+        top.rotation.y = 0.5;
+        break;
+      }
+      case 'duck': {
+        const yellow = mat('#ffd23f', 0.4);
+        add(g, ball(0.13), yellow, 0, 0.11, 0).scale.set(1.3, 0.85, 1);
+        add(g, ball(0.085), yellow, 0.09, 0.25, 0);
+        add(g, ball(0.045), mat('#ff8a3d', 0.4), 0.17, 0.24, 0).scale.set(1.4, 0.6, 1.1);
+        for (const s of [-1, 1]) add(g, ball(0.016), mat('#1b1412', 0.3), 0.15, 0.28, s * 0.045);
+        add(g, ball(0.05), yellow, -0.15, 0.17, 0).scale.set(1, 1.3, 0.8); // tail
+        break;
+      }
+      case 'car': {
+        add(g, box(0.34, 0.1, 0.2, 0.04), col(0), 0, 0.1, 0);
+        add(g, box(0.18, 0.09, 0.17, 0.04), mat('#bfe6ff', 0.2), -0.02, 0.19, 0);
+        for (const [x, z] of [[0.11, 0.1], [0.11, -0.1], [-0.11, 0.1], [-0.11, -0.1]]) {
+          const wheel = add(g, cyl(0.05, 0.05, 0.04), mat('#2a2a2a', 0.7), x, 0.05, z);
+          wheel.rotation.x = Math.PI / 2;
+        }
+        break;
+      }
+      case 'box': {
+        const b = group(g, 0, 0.18, 0);
+        cardboard(b, 0.38, 0.36, 0.36, n);
+        break;
+      }
+      case 'case': {
+        // A little suitcase on its side, with a handle and stickers.
+        add(g, box(0.48, 0.3, 0.26, 0.06), col(0), 0, 0.15, 0);
+        add(g, block(0.49, 0.03, 0.27), mat('#3b2414', 0.6), 0, 0.15, 0);
+        const handle = add(g, shape('handle', () => new THREE.TorusGeometry(0.06, 0.015, 8, 16, Math.PI)), mat('#3b2414', 0.6), 0, 0.3, 0);
+        handle.rotation.y = 0;
+        add(g, cyl(0.04, 0.04, 0.01), col(3), 0.1, 0.2, 0.13).rotation.x = Math.PI / 2;
+        break;
+      }
+    }
+    // Toys are modelled small; show them a bit bigger so little players can spot them.
+    if (prop.kind !== 'box' && prop.kind !== 'case') g.scale.setScalar(1.33);
+  }
+
+  update(p: Prop, dt: number): void {
+    this.root.position.set(p.x, p.z, p.y);
+    if (p.kind === 'ball') {
+      // Roll along the floor the way it's going.
+      const v = Math.hypot(p.vx, p.vy);
+      if (v > 0.01) {
+        const axis = new THREE.Vector3(p.vy, 0, -p.vx).normalize();
+        this.roll.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, -(v * dt) / p.r));
+      }
+      this.inner.position.y = p.r;
+      this.inner.quaternion.copy(this.roll);
+    } else {
+      this.root.rotation.y = -p.angle;
+      // Tumble a little while flying through the air.
+      this.inner.rotation.z = p.z > 0 ? Math.sin(p.z * 6) * 0.4 : 0;
+    }
+  }
+}
+
+/** A heavy steel crate: push it to block a laser. */
+class CrateModel {
+  readonly root: THREE.Group;
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+    const steel = mat('#8fa3b8', 0.35, 0.6);
+    const dark = mat('#5d6f82', 0.4, 0.6);
+    add(this.root, box(0.86, 0.66, 0.86, 0.06), steel, 0, 0.33, 0);
+    // Bands round it and a yellow-and-black stripe, so it looks heavy and special.
+    add(this.root, box(0.9, 0.1, 0.9, 0.03), dark, 0, 0.1, 0);
+    add(this.root, box(0.9, 0.1, 0.9, 0.03), dark, 0, 0.56, 0);
+    for (let i = 0; i < 4; i++) {
+      const stripe = add(this.root, block(0.12, 0.02, 0.6), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.6), -0.21 + i * 0.14, 0.665, 0);
+      stripe.rotation.y = 0.6;
+    }
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) add(this.root, ball(0.035), mat('#d5dde6', 0.3, 0.8), sx * 0.36, 0.33, sz * 0.44);
+    }
+  }
+
+  update(k: Crate): void {
+    this.root.position.set(k.x, 0, k.y);
+    // A little wobble while sliding.
+    this.root.rotation.z = k.sliding ? Math.sin(performance.now() / 30) * 0.02 : 0;
+  }
+}
+
+const BEAM_H = 0.34; // height of the laser beams: right where a dog's nose is
+
+/** A laser emitter in a wall, pointing along dir. */
+function emitter(parent: THREE.Object3D, c: number, r: number, dir: [number, number]): void {
+  const g = group(parent, c + 0.5 + dir[0] * WALL_HALF, 0, r + 0.5 + dir[1] * WALL_HALF);
+  g.rotation.y = -Math.atan2(dir[1], dir[0]);
+  add(g, box(0.16, 0.42, 0.44, 0.04), mat('#4a5566', 0.4, 0.5), 0.02, BEAM_H, 0);
+  add(g, box(0.06, 0.12, 0.3, 0.02), mat('#ffcf4a', 0.5), 0.08, BEAM_H + 0.15, 0);
+  const lens = add(g, ball(0.08), new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }), 0.1, BEAM_H, 0);
+  lens.castShadow = false;
+}
+
+/** The glowing laser beams, rebuilt from the level every frame (crates move them). */
+class Beams {
+  readonly root: THREE.Group;
+  private readonly pool: { beam: THREE.Mesh; glow: THREE.Mesh; spark: THREE.Mesh; floor: THREE.Mesh }[] = [];
+  private readonly core = new THREE.MeshBasicMaterial({ color: '#ff3030', toneMapped: false });
+  private readonly halo = new THREE.MeshBasicMaterial({ color: '#ff5050', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
+  private readonly line = new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
+
+  constructor(parent: THREE.Object3D) {
+    this.root = group(parent);
+  }
+
+  update(level: Level, zapped: boolean, t: number): void {
+    const beams = level.beams();
+    while (this.pool.length < beams.length) {
+      const beam = new THREE.Mesh(cyl(0.025, 0.025, 1), this.core);
+      const glow = new THREE.Mesh(cyl(0.07, 0.07, 1), this.halo);
+      const spark = new THREE.Mesh(ball(0.08), this.halo);
+      const floor = new THREE.Mesh(block(1, 0.005, 0.1), this.line);
+      glow.renderOrder = spark.renderOrder = floor.renderOrder = 2;
+      this.root.add(beam, glow, spark, floor);
+      this.pool.push({ beam, glow, spark, floor });
+    }
+    this.pool.forEach((p, i) => {
+      const b = beams[i];
+      for (const m of Object.values(p)) m.visible = !!b;
+      if (!b) return;
+      const len = Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
+      const mx = (b.x0 + b.x1) / 2;
+      const mz = (b.y0 + b.y1) / 2;
+      const yaw = -Math.atan2(b.y1 - b.y0, b.x1 - b.x0);
+      for (const m of [p.beam, p.glow]) {
+        m.position.set(mx, BEAM_H, mz);
+        m.rotation.set(0, yaw, Math.PI / 2);
+        m.scale.set(1, len, 1);
+      }
+      // A red line on the floor under each beam, so it's easy to see from above.
+      p.floor.position.set(mx, 0.03, mz);
+      p.floor.rotation.set(0, yaw, 0);
+      p.floor.scale.set(len, 1, 1);
+      p.spark.position.set(b.x1, BEAM_H, b.y1);
+      p.spark.scale.setScalar(1 + Math.sin(t * 30 + i) * 0.3);
+    });
+    // Shimmer, and flash white when the dog gets zapped.
+    const flash = zapped && Math.sin(t * 40) > 0;
+    this.core.color.set(flash ? '#ffffff' : '#ff3030');
+    this.halo.opacity = 0.3 + Math.sin(t * 17) * 0.08 + (zapped ? 0.3 : 0);
+  }
+}
+
 // --- The scene --------------------------------------------------------------------
 export class Scene3D {
   readonly canvas: HTMLCanvasElement;
@@ -621,6 +807,10 @@ export class Scene3D {
   private cabinets: Cabinet[] = [];
   private pickups: { c: number; r: number; obj: THREE.Group; glow: THREE.Mesh }[] = [];
   private sways: THREE.Group[] = [];
+  private stacks: { c: number; r: number; obj: THREE.Group; up: boolean; poof: Poof }[] = [];
+  private crates: CrateModel[] = [];
+  private props: PropModel[] = [];
+  private readonly beams = new Beams(this.scene);
   private fitKey = '';
   private size = { w: 0, h: 0, dpr: 0 };
 
@@ -661,6 +851,7 @@ export class Scene3D {
     const playing = game.state !== 'menu';
     this.world.visible = playing;
     this.dog.root.visible = playing;
+    this.beams.root.visible = playing;
     this.peek.head.visible = false;
     if (playing) {
       if (game.level.def !== this.def) this.build(game.level);
@@ -772,7 +963,7 @@ export class Scene3D {
     const wallMats = [wallSide, wallSide, wallTop, wallSide, wallSide, wallSide];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        if (level.at(c, r) !== '#') continue;
+        if (!isWall(level.at(c, r))) continue;
         for (const [x0, y0, x1, y1] of level.wallRects(c, r)) {
           const bw = +(x1 - x0).toFixed(3);
           const bd = +(y1 - y0).toFixed(3);
@@ -813,9 +1004,11 @@ export class Scene3D {
         else if (t === 'C') this.sofa(level, c, r);
         else if (t === 'T') this.table(c, r);
         else if (t === 'P') this.sways.push(pottedPlant(group(w, c + 0.5, 0, r + 0.5)));
-        else if (t === 'H') this.cabinets.push(new Cabinet(w, c, r, level.at(c, r - 1) === '#' ? -0.12 : 0));
+        else if (t === 'H') this.cabinets.push(new Cabinet(w, c, r, isWall(level.at(c, r - 1)) ? -0.12 : 0));
         else if (t === 'r') this.rug(c, r);
         else if (t === 'p') this.pickup(c, r);
+        else if (t === 'X') this.stack(c, r);
+        else if (LASER_DIRS[t]) emitter(w, c, r, LASER_DIRS[t]);
       }
     }
   }
@@ -827,6 +1020,10 @@ export class Scene3D {
     for (const m of [...this.watchers.map((x) => x.root), ...this.cones.flatMap((x) => [x.mesh, x.edge])]) m.removeFromParent();
     this.watchers = game.watchers.map((w) => new WatcherModel(this.world, w.id));
     this.cones = game.watchers.map((w) => new Cone(this.world, w, game.level));
+    for (const m of [...this.crates, ...this.props]) m.root.removeFromParent();
+    this.crates = game.crates.map(() => new CrateModel(this.world));
+    this.props = [];
+    for (const s of this.stacks) s.up = true;
     this.dog.reset();
   }
 
@@ -841,6 +1038,9 @@ export class Scene3D {
     this.cabinets = [];
     this.pickups = [];
     this.sways = [];
+    this.stacks = [];
+    this.crates = [];
+    this.props = [];
     this.level = null;
   }
 
@@ -878,6 +1078,19 @@ export class Scene3D {
       p.obj.rotation.y = t * 1.5;
     }
     this.sways.forEach((s, i) => (s.rotation.z = Math.sin(t * 1.2 + i) * 0.04));
+
+    // Box stacks: when one is knocked over, it vanishes in a puff of dust (its boxes become loose props).
+    for (const s of this.stacks) {
+      const up = level.at(s.c, s.r) === 'X';
+      if (s.up && !up) s.poof.fire(s.c + 0.5, s.r + 0.5);
+      s.up = up;
+      s.obj.visible = up;
+      s.poof.update(dt);
+    }
+    game.crates.forEach((k, i) => this.crates[i]?.update(k));
+    while (this.props.length < game.props.length) this.props.push(new PropModel(this.world, game.props[this.props.length]));
+    game.props.forEach((p, i) => this.props[i].update(p, dt));
+    this.beams.update(level, game.state === 'caught' && game.zapped, t);
   }
 
   // --- Furniture builders ---------------------------------------------------------
@@ -948,6 +1161,25 @@ export class Scene3D {
     const inner = add(g, cyl(0.42, 0.42, 0.022), mat('#ffd166', 1), 0, 0.012, 0);
     inner.scale.set(1.5, 1, 1);
     inner.castShadow = false;
+  }
+
+  /** A tall wobbly stack of cardboard moving boxes. Hides the dog; knock it over by running into it. */
+  private stack(c: number, r: number): void {
+    const obj = group(this.world, c + 0.5, 0, r + 0.5);
+    const sizes: [number, number, number, number, number][] = [
+      // w, h, d, x offset, turn
+      [0.82, 0.42, 0.78, 0, 0],
+      [0.7, 0.38, 0.66, 0.04, 0.12],
+      [0.54, 0.34, 0.5, -0.05, -0.2],
+    ];
+    let y = 0;
+    sizes.forEach(([bw, bh, bd, ox, turn], i) => {
+      const b = group(obj, ox, y + bh / 2, 0);
+      b.rotation.y = turn;
+      cardboard(b, bw, bh, bd, i);
+      y += bh;
+    });
+    this.stacks.push({ c, r, obj, up: true, poof: new Poof(this.world, '#d9b98a') });
   }
 
   private pickup(c: number, r: number): void {
