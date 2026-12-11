@@ -238,14 +238,15 @@ class DogModel {
   private readonly body: THREE.Group;
   private readonly legs: THREE.Group[] = [];
   private readonly tail: THREE.Group;
-  private readonly head: THREE.Group;
+  readonly head: THREE.Group;
   private readonly ears: THREE.Group[];
   private readonly hat: THREE.Group;
   private readonly eyes: THREE.Mesh[];
   private readonly plant: THREE.Group;
   private readonly plantLeaves: THREE.Group;
   private readonly plantTail: THREE.Group;
-  private heading = 0.5;
+  /** Which way the dog faces (radians, 0 = +x). */
+  heading = 0.5;
   private readonly poof: Poof;
   private wasPlant = false;
   private popAge = 99; // seconds since the last poof
@@ -967,13 +968,13 @@ export class Scene3D {
   private dog: DogModel;
   private peek: ReturnType<typeof beagleHead>;
   private watchers: WatcherModel[] = [];
-  /** A close-up of whoever caught the dog, for the "Busted!" banner. */
-  private portrait: HTMLCanvasElement | null = null;
+  /** Close-ups: whoever caught the dog (for "Busted!") and the dog itself (for "Good dog!"). */
+  private portraits: { caught: HTMLCanvasElement | null; won: HTMLCanvasElement | null } = { caught: null, won: null };
   private readonly portraitCam = new THREE.PerspectiveCamera(34, 1, 0.05, 20);
 
-  /** Where to draw the catcher's face when the dog is caught. */
-  setPortrait(canvas: HTMLCanvasElement): void {
-    this.portrait = canvas;
+  /** Where to draw the catcher's face when the dog is caught, and the dog's face when it wins. */
+  setPortraits(caught: HTMLCanvasElement, won: HTMLCanvasElement): void {
+    this.portraits = { caught, won };
   }
   private cones: Cone[] = [];
   private doors: ExitDoor[] = [];
@@ -1041,32 +1042,34 @@ export class Scene3D {
       if (game.level !== this.level) this.reset(game);
       this.fit(game.level, frame);
       this.animate(game, dt);
-      if (game.state === 'caught' && game.catcher) this.drawPortrait(game);
+      if (game.state === 'caught' && game.catcher) {
+        const model = this.watchers[game.watchers.indexOf(game.catcher)];
+        if (model) this.drawPortrait(this.portraits.caught, model.head, game.catcher.face * DEG, 2.1, 0.2, 0.02);
+      } else if (game.state === 'won') {
+        this.drawPortrait(this.portraits.won, this.dog.head, this.dog.heading, 1.85, 0.15, 0.02);
+      }
     }
     this.renderer.render(this.scene, this.camera);
   }
 
   /**
-   * Film the catcher's face from just in front of it, into a corner of the canvas, and copy
-   * that into the portrait frame. The full scene is drawn over the corner straight after.
+   * Film a face from just in front of it (`dist` away, facing `angle`), into a corner of the
+   * canvas, and copy that into the portrait frame `out`. The full scene is drawn over the corner
+   * straight after.
    */
-  private drawPortrait(game: Game): void {
-    const out = this.portrait;
-    const i = game.watchers.indexOf(game.catcher!);
-    const model = this.watchers[i];
-    if (!out || !model || out.clientWidth === 0) return;
+  private drawPortrait(out: HTMLCanvasElement | null, target: THREE.Object3D, angle: number, dist: number, lift: number, aim: number): void {
+    if (!out || out.clientWidth === 0) return;
     const size = Math.round(out.clientWidth);
     const dpr = this.renderer.getPixelRatio();
     if (out.width !== Math.round(size * dpr)) {
       out.width = Math.round(size * dpr);
       out.height = Math.round(size * dpr);
     }
-    const w = game.catcher!;
-    const head = model.head.getWorldPosition(new THREE.Vector3());
-    const fx = Math.cos(w.face * DEG);
-    const fz = Math.sin(w.face * DEG);
-    this.portraitCam.position.set(head.x + fx * 2.1, head.y + 0.2, head.z + fz * 2.1);
-    this.portraitCam.lookAt(head.x, head.y + 0.02, head.z);
+    const head = target.getWorldPosition(new THREE.Vector3());
+    const fx = Math.cos(angle);
+    const fz = Math.sin(angle);
+    this.portraitCam.position.set(head.x + fx * dist, head.y + lift, head.z + fz * dist);
+    this.portraitCam.lookAt(head.x, head.y + aim, head.z);
     this.portraitCam.updateProjectionMatrix();
     const r = this.renderer;
     r.setScissorTest(true);

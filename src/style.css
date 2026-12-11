@@ -226,8 +226,22 @@ a.btn {
   margin-bottom: -6px;
 }
 
-.busted-face.hidden {
+.busted-face.hidden,
+.won-face.hidden {
   display: none;
+}
+
+/* The happy dog, on the "Good dog!" panel. */
+.won-face {
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  border: 5px solid var(--ink);
+  background: #bfe6a6;
+  box-shadow: 0 6px 0 var(--ink);
+  align-self: center;
+  margin: 0 auto 8px;
+  display: block;
 }
 
 .busted-word {

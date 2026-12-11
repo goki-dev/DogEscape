@@ -32,7 +32,7 @@ const ctx = canvas.getContext('2d')!;
 let scene3d: Scene3D | null = null;
 try {
   scene3d = new Scene3D($<HTMLCanvasElement>('scene'));
-  scene3d.setPortrait($<HTMLCanvasElement>('busted-face'));
+  scene3d.setPortraits($<HTMLCanvasElement>('busted-face'), $<HTMLCanvasElement>('won-face'));
 } catch (err) {
   console.warn('No WebGL, using the flat view', err);
   $('scene').remove();
@@ -134,6 +134,7 @@ function onWon(): void {
     unlocked = game.levelIndex + 1;
     save('unlocked', String(unlocked));
   }
+  $('won-face').classList.toggle('hidden', !scene3d);
   $('won-title').textContent = last ? 'You made it to the park!' : 'Good dog!';
   $('won-detail').textContent = last
     ? `All ${LEVELS.length} levels done! Now the surprise houses begin: a new one every time.`
