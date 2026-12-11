@@ -191,10 +191,10 @@ $('btn-play').addEventListener('click', () => play(unlocked));
 $('btn-levels').addEventListener('click', () => openLevels('menu'));
 $('btn-levels-back').addEventListener('click', () => show(levelsReturn));
 
-// Start over: forget every finished level (on the main menu and the level list).
+// Start over (on the level list): forget every finished level.
 // Asks for a second tap to make sure.
 const RESET_TEXT = 'Start over from level 1';
-const resetBtns = ['btn-reset', 'btn-reset-menu'].map((id) => $<HTMLButtonElement>(id));
+const resetBtns = [$<HTMLButtonElement>('btn-reset')];
 let resetTimer = 0;
 function disarmReset(): void {
   clearTimeout(resetTimer);
@@ -215,8 +215,7 @@ for (const b of resetBtns) {
     disarmReset();
     unlocked = 0;
     save('unlocked', '0');
-    b.textContent = 'Back to level 1!';
-    if (b.id === 'btn-reset') openLevels(levelsReturn);
+    openLevels(levelsReturn);
   });
 }
 $('btn-pause').addEventListener('click', pause);

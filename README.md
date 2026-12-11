@@ -20,7 +20,7 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
 - **Locked doors**: a wooden door in a doorway opens when you step on the **yellow floor button**.
   A grey **metal exit door** (with a red lamp) opens when you press the **red button on the striped post**.
   Once a door is open it stays open, even if you get caught.
-- **Start over from level 1** (main menu or Levels) forgets your progress (tap it twice).
+- **Levels → Start over from level 1** forgets your progress (tap it twice).
 - Outside, the time of day moves on every 5 levels: morning (butterflies, birds), afternoon
   (dragonflies, crows), evening (lamps on, a sleeping cat, an owl, the moon in the pond), then round again.
   From level 16 it sometimes rains.
