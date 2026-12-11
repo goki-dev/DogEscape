@@ -134,6 +134,24 @@ export class Sound {
     this.tone(220, 180, 0.2, 'square', 0.05);
   }
 
+  /** Stepped on a switch. */
+  press(): void {
+    this.tone(900, 600, 0.06, 'square', 0.12);
+    this.tone(1200, 1200, 0.08, 'triangle', 0.15, 0.06);
+  }
+
+  /** A door unlocks and opens: a wooden creak, or a heavy metal rumble. */
+  doorOpen(metal: boolean): void {
+    if (metal) {
+      this.noise(0.6, 250, 0.4, 0.1);
+      this.tone(120, 90, 0.5, 'sawtooth', 0.08, 0.1);
+      this.tone(660, 990, 0.15, 'triangle', 0.15, 0.6);
+    } else {
+      this.tone(300, 450, 0.25, 'triangle', 0.15, 0.08);
+      this.tone(520, 780, 0.15, 'triangle', 0.15, 0.3);
+    }
+  }
+
   /** A crate that won't budge. */
   bump(): void {
     this.tone(160, 110, 0.12, 'triangle', 0.25);

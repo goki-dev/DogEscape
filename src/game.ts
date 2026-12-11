@@ -21,7 +21,9 @@ const WALLS = new Set(['#', ...Object.keys(LASER_DIRS)]);
 /** A wall tile (plain, or with a laser in it). */
 export const isWall = (t: string): boolean => WALLS.has(t);
 /** Things the dog can't walk through. Box stacks (X) aren't here: the dog bursts through them. */
-const SOLID = new Set([...WALLS, ' ', 'B', 'C', 'T', 'P', 'M']);
+/** Doorways: D a locked wooden door (d once it's open), F a locked metal exit door (E once open). */
+const DOORWAYS = new Set(['D', 'd', 'F', 'E']);
+const SOLID = new Set([...WALLS, ' ', 'B', 'C', 'T', 'P', 'M', 'D', 'F']);
 /** Things loose toys bounce off. */
 const PROP_SOLID = new Set([...SOLID, 'X', 'E', 'H']);
 /** Things that stop a laser beam. */
@@ -91,17 +93,50 @@ export class Level {
     const mx = c + 0.5;
     const my = r + 0.5;
     const rects: Rect[] = [[mx - h, my - h, mx + h, my + h]];
-    if (isWall(this.at(c - 1, r))) rects.push([c, my - h, mx, my + h]);
-    if (isWall(this.at(c + 1, r))) rects.push([mx, my - h, c + 1, my + h]);
-    if (isWall(this.at(c, r - 1))) rects.push([mx - h, r, mx + h, my]);
-    if (isWall(this.at(c, r + 1))) rects.push([mx - h, my, mx + h, r + 1]);
+    // Walls reach right up to the doors in them (wooden inner doors, open or shut).
+    const joins = (t: string) => isWall(t) || t === 'D' || t === 'd';
+    if (joins(this.at(c - 1, r))) rects.push([c, my - h, mx, my + h]);
+    if (joins(this.at(c + 1, r))) rects.push([mx, my - h, c + 1, my + h]);
+    if (joins(this.at(c, r - 1))) rects.push([mx - h, r, mx + h, my]);
+    if (joins(this.at(c, r + 1))) rects.push([mx - h, my, mx + h, r + 1]);
     return rects;
+  }
+
+  /** A shut door: a thin slab across the doorway, the same thickness as the walls. */
+  doorRect(c: number, r: number): Rect {
+    const h = WALL_HALF;
+    const across = DOORWAYS.has(this.at(c - 1, r)) || DOORWAYS.has(this.at(c + 1, r)) || isWall(this.at(c - 1, r)) || isWall(this.at(c + 1, r));
+    return across ? [c, r + 0.5 - h, c + 1, r + 0.5 + h] : [c + 0.5 - h, r, c + 0.5 + h, r + 1];
+  }
+
+  /** The doors the switches have opened: K opens the wooden doors, L the metal exit. */
+  innerOpen = false;
+  exitOpen = false;
+
+  /** Press a switch on this tile, if there is one. Returns what opened, if anything. */
+  press(c: number, r: number): 'inner' | 'exit' | null {
+    const t = this.at(c, r);
+    const swap = (from: string, to: string) => {
+      for (const row of this.tiles) for (let i = 0; i < row.length; i++) if (row[i] === from) row[i] = to;
+    };
+    if (t === 'K' && !this.innerOpen) {
+      this.innerOpen = true;
+      swap('D', 'd');
+      return 'inner';
+    }
+    if (t === 'L' && !this.exitOpen) {
+      this.exitOpen = true;
+      swap('F', 'E');
+      return 'exit';
+    }
+    return null;
   }
 
   /** The solid parts of a tile. */
   solidRects(c: number, r: number): Rect[] {
     const t = this.at(c, r);
     if (isWall(t)) return this.wallRects(c, r);
+    if (t === 'D' || t === 'F') return [this.doorRect(c, r)];
     return SOLID.has(t) ? [[c, r, c + 1, r + 1]] : [];
   }
 
@@ -109,6 +144,7 @@ export class Level {
   propRects(c: number, r: number): Rect[] {
     const t = this.at(c, r);
     if (isWall(t)) return this.wallRects(c, r);
+    if (t === 'D' || t === 'F') return [this.doorRect(c, r)];
     if (t === 'X') return [[c + 0.06, r + 0.06, c + 0.94, r + 0.94]];
     return PROP_SOLID.has(t) ? [[c, r, c + 1, r + 1]] : [];
   }
@@ -167,6 +203,10 @@ export class Level {
     if (t === ' ' || t === 'B') return true;
     // A tall stack of moving boxes hides you, until you knock it over.
     if (t === 'X') return x > c + 0.06 && x < c + 0.94 && y > r + 0.06 && y < r + 0.94;
+    if (t === 'D') {
+      const [x0, y0, x1, y1] = this.doorRect(c, r);
+      return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    }
     if (!isWall(t)) return false;
     return this.wallRects(c, r).some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   }
@@ -792,6 +832,12 @@ export class Game {
     const wasHidden = dog.hidden;
     dog.hidden = tile === 'H';
     if (dog.hidden && !wasHidden) this.sound.hide();
+
+    const opened = this.level.press(Math.floor(dog.x), Math.floor(dog.y));
+    if (opened) {
+      this.sound.press();
+      this.sound.doorOpen(opened === 'exit');
+    }
 
     if (tile === 'p') {
       this.level.tiles[Math.floor(dog.y)][Math.floor(dog.x)] = '.';

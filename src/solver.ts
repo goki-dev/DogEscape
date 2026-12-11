@@ -8,9 +8,20 @@ import type { LevelDef } from './levels';
 const STEP = 0.34; // seconds per tile at the dog's speed (3 tiles per second)
 const MAX_TIME = 90;
 const STILL_STEPS = Math.ceil(0.5 / STEP); // steps standing still to become a plant
-// Metal crates (M) and box stacks (X) change as the dog plays, so they are part of each state:
-// where the crates are, and which stacks are knocked over.
-export type State = { c: number; r: number; plant: boolean; still: number; crates: string[]; broken: string[]; prev: State | null; t: number };
+// Metal crates (M), box stacks (X) and switches change as the dog plays, so they are part of each
+// state: where the crates are, which stacks are knocked over, and which switches have been pressed
+// (sw: 1 for the wooden doors' switch K, 2 for the metal exit's switch L).
+export type State = {
+  c: number;
+  r: number;
+  plant: boolean;
+  still: number;
+  crates: string[];
+  broken: string[];
+  sw: number;
+  prev: State | null;
+  t: number;
+};
 
 /**
  * Find a way to the exit, or null. `maxStates` and `maxTime` give up early (returning null) when
@@ -25,13 +36,17 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
   // Knocked-over stacks aren't in the key: of two states that differ only there, the one with
   // fewer stacks down is kept (more places to hide). That can miss a few solutions, but every
   // solution it finds is real, so a level that passes can still be beaten.
-  const key = (s: State) => `${s.c},${s.r},${s.plant ? 1 : 0},${s.still}|${s.crates.join(';')}`;
+  const key = (s: State) => `${s.c},${s.r},${s.plant ? 1 : 0},${s.still},${s.sw}|${s.crates.join(';')}`;
   const crates0: string[] = [];
   const stacks0: string[] = [];
+  const doors0: string[] = [];
+  const metal0: string[] = [];
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
       if (level.at(c, r) === 'M') crates0.push(`${c},${r}`);
       if (level.at(c, r) === 'X') stacks0.push(`${c},${r}`);
+      if (level.at(c, r) === 'D') doors0.push(`${c},${r}`);
+      if (level.at(c, r) === 'F') metal0.push(`${c},${r}`);
     }
   }
   const set = (k: string, t: string) => {
@@ -41,7 +56,9 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
   // Every tile a crate has been on in any state, to clear before placing this state's crates.
   const crateTiles = new Set(crates0);
   /** Put the level's tiles the way they are in this state. */
-  const apply = (crates: string[], broken: string[]) => {
+  const apply = (crates: string[], broken: string[], sw: number) => {
+    for (const k of doors0) set(k, sw & 1 ? 'd' : 'D');
+    for (const k of metal0) set(k, sw & 2 ? 'E' : 'F');
     for (const k of crateTiles) set(k, '.');
     for (const k of crates) crateTiles.add(k);
     for (const k of stacks0) set(k, 'X');
@@ -49,7 +66,7 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
     for (const k of crates) set(k, 'M');
   };
   let layer: State[] = [
-    { c: Math.floor(level.start.x), r: Math.floor(level.start.y), plant: false, still: 0, crates: crates0, broken: [], prev: null, t: 0 },
+    { c: Math.floor(level.start.x), r: Math.floor(level.start.y), plant: false, still: 0, crates: crates0, broken: [], sw: 0, prev: null, t: 0 },
   ];
 
   const seen = (x: number, y: number) => watchers.some((w) => w.inView(level, x, y) || Math.hypot(w.x - x, w.y - y) < 0.65);
@@ -72,7 +89,7 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
       for (const [dc, dr] of moves) {
         const c = s.c + dc;
         const r = s.r + dr;
-        apply(s.crates, s.broken);
+        apply(s.crates, s.broken, s.sw);
         const tile = level.at(c, r);
         let crates = s.crates;
         let broken = s.broken;
@@ -83,8 +100,10 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
         } else if (tile === 'X') {
           broken = [...s.broken, `${c},${r}`].sort();
         } else if (level.solid(c, r)) continue;
-        apply(crates, broken);
-        const beamKey = `${crates.join(';')}|${broken.join(';')}`;
+        // Stepping on a switch opens its doors (from the start of the step: stricter).
+        const sw = s.sw | (tile === 'K' ? 1 : 0) | (tile === 'L' ? 2 : 0);
+        apply(crates, broken, sw);
+        const beamKey = `${crates.join(';')}|${broken.join(';')}|${sw}`;
         let beams = beamCache.get(beamKey);
         if (!beams) {
           beams = level.beams();
@@ -106,7 +125,7 @@ export function solve(def: LevelDef, allowPlant: boolean, maxStates = Infinity, 
         }
         at(sub - 1);
         if (!ok) continue;
-        const ns: State = { c, r, plant, still, crates, broken, prev: s, t: t + STEP };
+        const ns: State = { c, r, plant, still, crates, broken, sw, prev: s, t: t + STEP };
         if (tile === 'E') return ns;
         const old = next.get(key(ns));
         if (!old || ns.broken.length < old.broken.length) next.set(key(ns), ns);

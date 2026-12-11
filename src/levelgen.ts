@@ -119,7 +119,7 @@ function build(rand: () => number, depth: number, index: number, paceDepth = dep
   const isWallRow = (row: string[] | undefined) => !!row && row.filter((t) => t === '#').length > 6;
   // Tiles just inside a doorway stay clear, so furniture never blocks the way.
   const nearDoor = (c: number, r: number) =>
-    [-1, 1].some((dr) => isWallRow(rows[r + dr]) && ['.', 'X', 'E'].includes(rows[r + dr][c]));
+    [-1, 1].some((dr) => isWallRow(rows[r + dr]) && ['.', 'X', 'E', 'D', 'F'].includes(rows[r + dr][c]));
   const freeSpot = (top: number, bot: number, cols: [number, number] = [1, 11]): [number, number] | null => {
     for (let i = 0; i < 40; i++) {
       const c = int(cols[0], cols[1]);
@@ -223,6 +223,31 @@ function build(rand: () => number, depth: number, index: number, paceDepth = dep
     }
   });
 
+  // A locked wooden door between two rooms, opened by a yellow button in the room below it
+  // (so the dog has to hunt for the button before it can go on).
+  if (rand() < 0.5) {
+    const options = rooms.map((_, i) => i).filter((i) => i >= 1 && [0, 1, 2].every((k) => rows[rooms[i].doorRow][rooms[i].door + k] === '.'));
+    if (options.length) {
+      const room = rooms[pick(options)];
+      const k = freeSpot(room.top, room.bot);
+      if (k) {
+        for (let c = room.door; c < room.door + 3; c++) rows[room.doorRow][c] = 'D';
+        rows[k[1]][k[0]] = 'K';
+        reserved.add(key(...k));
+      }
+    }
+  }
+  // A metal exit door, opened by a red button somewhere below the exit room.
+  if (rand() < 0.4) {
+    const room = rooms[int(1, rooms.length - 1)];
+    const l = freeSpot(room.top, room.bot) ?? freeSpot(startTop, startTop + 1);
+    if (l) {
+      for (let c = exitAt; c < exitAt + 3; c++) rows[0][c] = 'F';
+      rows[l[1]][l[0]] = 'L';
+      reserved.add(key(...l));
+    }
+  }
+
   // The start, a disguise sometimes, then furniture and clutter.
   const sc = int(2, 10);
   rows[startTop + 1][sc] = 'S';
@@ -258,6 +283,16 @@ function build(rand: () => number, depth: number, index: number, paceDepth = dep
   const map = rows.map((r) => r.join(''));
   const hasLaser = map.some((r) => /[<>]/.test(r));
   const hasStacks = map.some((r) => r.includes('X'));
-  const hint = hasLaser ? 'A surprise house! Watch out for lasers.' : hasStacks ? 'A surprise house! Boxes everywhere.' : 'A surprise house! Sneak to the door.';
+  const hasDoor = map.some((r) => r.includes('D'));
+  const hasMetal = map[0].includes('F');
+  const hint = hasMetal
+    ? 'A surprise house! Find the red button to open the metal door.'
+    : hasDoor
+      ? 'A surprise house! Find the yellow button to open the wooden door.'
+      : hasLaser
+        ? 'A surprise house! Watch out for lasers.'
+        : hasStacks
+          ? 'A surprise house! Boxes everywhere.'
+          : 'A surprise house! Sneak to the door.';
   return { name: `${pick(ADJ)} ${pick(ROOM)} #${index + 1}`, hint, map, watchers };
 }

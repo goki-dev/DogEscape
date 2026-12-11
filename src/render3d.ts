@@ -199,6 +199,19 @@ function flower(parent: THREE.Object3D, color: string, x: number, y: number, z: 
   return f;
 }
 
+/** Flowers dotted over a potted plant's leaves: the magic plant disguise has them, plain plants don't. */
+function blooms(plant: THREE.Object3D, size: number): void {
+  for (const [x, y, z, col] of [
+    [0, 1.02, 0, '#ff5fa2'],
+    [-0.2, 0.78, 0.12, '#ffd23f'],
+    [0.2, 0.82, -0.06, '#b77bff'],
+    [0.1, 0.72, 0.22, '#ff5fa2'],
+    [-0.08, 0.75, -0.22, '#ff8a3d'],
+  ] as [number, number, number, string][]) {
+    flower(plant, col, x, y, z, size);
+  }
+}
+
 /** A potted plant. Returns the leaves so they can sway. */
 function pottedPlant(parent: THREE.Object3D): THREE.Group {
   const pot = mat('#d0703c', 0.7);
@@ -343,6 +356,7 @@ class DogModel {
     // The plant disguise, with the tail poking out.
     this.plant = group(this.root);
     this.plantLeaves = pottedPlant(this.plant);
+    blooms(this.plant, 1.5);
     this.plantTail = group(this.plant, -0.18, 0.5, 0.12);
     const pt = group(this.plantTail);
     pt.rotation.z = 0.9;
@@ -527,15 +541,30 @@ class ExitDoor {
   readonly x: number;
   readonly z: number;
 
-  constructor(parent: THREE.Object3D, x: number, z: number, width: number, turn: number) {
+  private readonly lamp: THREE.MeshBasicMaterial | null = null;
+  private unlockAge = 99;
+  private wasLocked = false;
+
+  /** `lock`: for a metal door, the tile that turns from F to E when its red switch is pressed. */
+  constructor(parent: THREE.Object3D, x: number, z: number, width: number, turn: number, readonly lock: [number, number] | null = null) {
     this.x = x;
     this.z = z;
     this.root = group(parent, x, 0, z);
     this.root.rotation.y = turn;
     const doorH = 1.15;
     const frame = mat('#8a5a34', 0.6);
-    const green = mat('#2fbf5b', 0.5);
-    const panel = mat('#5fd981', 0.5);
+    // A metal exit door is grey steel with a red lamp over it, until its red switch is pressed.
+    const metal = !!lock;
+    const green = metal ? mat('#b4c0cc', 0.4, 0.25) : mat('#2fbf5b', 0.5);
+    const panel = metal ? mat('#8592a0', 0.4, 0.25) : mat('#5fd981', 0.5);
+    if (metal) {
+      this.lamp = new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false });
+      const lampMesh = add(this.root, ball(0.12), this.lamp, 0, doorH + 0.3, 0.1);
+      lampMesh.castShadow = false;
+      add(this.root, box(0.36, 0.12, 0.3, 0.03), mat('#4a5566', 0.4, 0.5), 0, doorH + 0.2, 0.05);
+      // Yellow-and-black hazard stripes along the top.
+      for (let i = 0; i < 8; i++) add(this.root, block(width / 8, 0.06, 0.48), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.5), -width / 2 + (i + 0.5) * (width / 8), doorH + 0.02, 0);
+    }
     for (const s of [-1, 1]) add(this.root, box(0.16, doorH + 0.12, 0.46, 0.04), frame, s * (width / 2 + 0.02), (doorH + 0.12) / 2, 0);
     add(this.root, box(width + 0.2, 0.16, 0.46, 0.04), frame, 0, doorH + 0.1, 0);
     // A green mat outside, so the way out looks inviting.
@@ -569,9 +598,19 @@ class ExitDoor {
     this.arrow.rotation.x = -Math.PI / 2;
   }
 
-  update(dog: Dog, won: boolean, t: number, dt: number): void {
+  update(dog: Dog, won: boolean, t: number, dt: number, level: Level): void {
+    const locked = !!this.lock && level.at(this.lock[0], this.lock[1]) === 'F';
+    if (this.wasLocked && !locked) this.unlockAge = 0;
+    this.wasLocked = locked;
+    this.unlockAge += dt;
+    if (this.lamp) {
+      // Red while locked (blinking), green once unlocked.
+      this.lamp.color.set(locked ? (Math.sin(t * 6) > 0 ? '#ff2a2a' : '#8a1010') : '#3dff6a');
+    }
     const near = Math.hypot(dog.x - this.x, dog.y - this.z) < 2.4;
-    this.open = ease(this.open, near || won ? 1 : 0, 6, dt);
+    // Unlocking: it swings open on its own for a moment, to show it's open now.
+    const show = this.unlockAge < 1.5;
+    this.open = ease(this.open, !locked && (near || won || show) ? 1 : 0, 6, dt);
     // Both leaves swing outwards.
     this.leaves[0].rotation.y = this.open * 1.7;
     this.leaves[1].rotation.y = -this.open * 1.7;
@@ -858,6 +897,97 @@ class Beams {
   }
 }
 
+// --- Locked doors and their switches -------------------------------------------------
+
+const DOOR_YELLOW = '#ffc92e'; // wooden doors and their switch share this colour
+
+/** A locked wooden double door in an inside wall. It slides open into the walls when its yellow switch is pressed. */
+class InnerDoor {
+  private readonly leaves: THREE.Group[] = [];
+  private open = 0;
+  private readonly n: number;
+
+  constructor(parent: THREE.Object3D, readonly c: number, readonly r: number, n: number, across: boolean) {
+    this.n = n;
+    const root = group(parent, across ? c + n / 2 : c + 0.5, 0, across ? r + 0.5 : r + n / 2);
+    if (!across) root.rotation.y = Math.PI / 2;
+    const h = WALL_H + 0.1;
+    const wood = mat('#b0703a', 0.65);
+    const light = mat('#cf8c52', 0.65);
+    const yellow = mat(DOOR_YELLOW, 0.4);
+    for (const s of [-1, 1]) {
+      const leaf = group(root);
+      const w = n / 2;
+      const inner = group(leaf, (s * w) / 2, 0, 0);
+      add(inner, box(w - 0.02, h, 0.12, 0.03), wood, 0, h / 2, 0);
+      for (const side of [-1, 1]) {
+        add(inner, box(w * 0.75, h * 0.3, 0.03, 0.02), light, 0, h * 0.7, side * 0.065);
+        add(inner, box(w * 0.75, h * 0.3, 0.03, 0.02), light, 0, h * 0.3, side * 0.065);
+        // A yellow band, the colour of the switch that opens it.
+        add(inner, block(w - 0.04, 0.08, 0.02), yellow, 0, h * 0.5, side * 0.07);
+      }
+      this.leaves.push(leaf);
+    }
+  }
+
+  update(level: Level, dt: number): void {
+    const target = level.at(this.c, this.r) === 'D' ? 0 : 1;
+    this.open = ease(this.open, target, 4, dt);
+    // Slide apart into the walls.
+    this.leaves[0].position.x = -this.open * (this.n / 2 + 0.05);
+    this.leaves[1].position.x = this.open * (this.n / 2 + 0.05);
+    for (const l of this.leaves) l.visible = this.open < 0.98;
+  }
+}
+
+/**
+ * A switch on the floor. Yellow floor button (K): opens the wooden doors.
+ * Red button on a striped steel post (L): opens the metal exit door.
+ */
+class Switch {
+  private readonly button: THREE.Mesh;
+  private readonly ring: THREE.Mesh;
+  private readonly ringMat: THREE.MeshBasicMaterial;
+  private readonly buttonMat: THREE.MeshStandardMaterial;
+  private down = 0;
+
+  constructor(parent: THREE.Object3D, c: number, r: number, readonly metal: boolean) {
+    const g = group(parent, c + 0.5, 0, r + 0.5);
+    this.ringMat = new THREE.MeshBasicMaterial({ color: metal ? '#ff5050' : '#ffe680', transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false });
+    this.ring = add(g, shape('switchRing', () => new THREE.RingGeometry(0.36, 0.46, 40)), this.ringMat, 0, 0.025, 0);
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.castShadow = false;
+    if (metal) {
+      // A steel post with hazard stripes and a big red mushroom button on top.
+      add(g, box(0.44, 0.08, 0.44, 0.03), mat('#4a5566', 0.4, 0.5), 0, 0.04, 0);
+      add(g, box(0.3, 0.42, 0.3, 0.04), mat('#8d9aa8', 0.35, 0.7), 0, 0.29, 0);
+      for (let i = 0; i < 3; i++) {
+        const stripe = add(g, block(0.31, 0.05, 0.31), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.5), 0, 0.14 + i * 0.07, 0);
+        stripe.rotation.y = 0.001;
+      }
+      this.buttonMat = new THREE.MeshStandardMaterial({ color: '#e82020', roughness: 0.3, emissive: '#600000' });
+      this.button = add(g, shape('redDome', () => new THREE.SphereGeometry(0.17, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), this.buttonMat, 0, 0.5, 0);
+    } else {
+      // A wooden plate with a big round yellow button: step on it.
+      add(g, cyl(0.34, 0.38, 0.06), mat('#8a5a34', 0.7), 0, 0.03, 0);
+      this.buttonMat = new THREE.MeshStandardMaterial({ color: DOOR_YELLOW, roughness: 0.35, emissive: '#4a3000' });
+      this.button = add(g, cyl(0.24, 0.26, 0.1), this.buttonMat, 0, 0.11, 0);
+    }
+  }
+
+  update(level: Level, t: number, dt: number): void {
+    const pressed = this.metal ? level.exitOpen : level.innerOpen;
+    this.down = ease(this.down, pressed ? 1 : 0, 14, dt);
+    this.button.position.y = (this.metal ? 0.5 : 0.11) - this.down * (this.metal ? 0.07 : 0.06);
+    this.buttonMat.color.set(pressed ? '#3dcc5a' : this.metal ? '#e82020' : DOOR_YELLOW);
+    // A pulsing ring says "step here" until it's pressed.
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4);
+    this.ring.visible = !pressed;
+    this.ring.scale.setScalar(1 + pulse * 0.25);
+    this.ringMat.opacity = 0.3 + pulse * 0.4;
+  }
+}
+
 // --- The scene --------------------------------------------------------------------
 export class Scene3D {
   readonly canvas: HTMLCanvasElement;
@@ -877,6 +1007,8 @@ export class Scene3D {
   private cabinets: Cabinet[] = [];
   private pickups: { c: number; r: number; obj: THREE.Group; glow: THREE.Mesh; beacon: THREE.Mesh; sparkles: THREE.Mesh[] }[] = [];
   private sways: THREE.Group[] = [];
+  private innerDoors: InnerDoor[] = [];
+  private switches: Switch[] = [];
   private stacks: { c: number; r: number; obj: THREE.Group; up: boolean; poof: Poof }[] = [];
   private crates: CrateModel[] = [];
   private props: PropModel[] = [];
@@ -1046,10 +1178,12 @@ export class Scene3D {
     const done = new Set<string>();
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        if (level.at(c, r) !== 'E' || done.has(`${c},${r}`)) continue;
-        const across = level.at(c + 1, r) === 'E' || (r === 0 || r === rows - 1);
+        const exit = (t: string) => t === 'E' || t === 'F';
+        if (!exit(level.at(c, r)) || done.has(`${c},${r}`)) continue;
+        const lock: [number, number] | null = level.at(c, r) === 'F' ? [c, r] : null;
+        const across = exit(level.at(c + 1, r)) || r === 0 || r === rows - 1;
         let n = 0;
-        while (level.at(c + (across ? n : 0), r + (across ? 0 : n)) === 'E') {
+        while (exit(level.at(c + (across ? n : 0), r + (across ? 0 : n)))) {
           done.add(`${c + (across ? n : 0)},${r + (across ? 0 : n)}`);
           n++;
         }
@@ -1057,12 +1191,27 @@ export class Scene3D {
         if (across) {
           const x = c + n / 2;
           const outsideUp = r === 0 || level.at(c, r - 1) === ' ';
-          this.doors.push(new ExitDoor(w, x, r + 0.5, width, outsideUp ? 0 : Math.PI));
+          this.doors.push(new ExitDoor(w, x, r + 0.5, width, outsideUp ? 0 : Math.PI, lock));
         } else {
           const z = r + n / 2;
           const outsideLeft = c === 0 || level.at(c - 1, r) === ' ';
-          this.doors.push(new ExitDoor(w, c + 0.5, z, width, outsideLeft ? Math.PI / 2 : -Math.PI / 2));
+          this.doors.push(new ExitDoor(w, c + 0.5, z, width, outsideLeft ? Math.PI / 2 : -Math.PI / 2, lock));
         }
+      }
+    }
+
+    // Locked wooden doors: each run of D tiles is one sliding double door.
+    const doneD = new Set<string>();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (level.at(c, r) !== 'D' || doneD.has(`${c},${r}`)) continue;
+        const across = level.at(c + 1, r) === 'D' || isWall(level.at(c - 1, r)) || isWall(level.at(c + 1, r));
+        let n = 0;
+        while (level.at(c + (across ? n : 0), r + (across ? 0 : n)) === 'D') {
+          doneD.add(`${c + (across ? n : 0)},${r + (across ? 0 : n)}`);
+          n++;
+        }
+        this.innerDoors.push(new InnerDoor(w, c, r, n, across));
       }
     }
 
@@ -1079,6 +1228,7 @@ export class Scene3D {
         else if (t === 'r') this.rug(c, r);
         else if (t === 'p') this.pickup(c, r);
         else if (t === 'X') this.stack(c, r);
+        else if (t === 'K' || t === 'L') this.switches.push(new Switch(w, c, r, t === 'L'));
         else if (LASER_DIRS[t]) lenses.push(emitter(w, c, r, LASER_DIRS[t]));
       }
     }
@@ -1110,6 +1260,8 @@ export class Scene3D {
     this.cabinets = [];
     this.pickups = [];
     this.sways = [];
+    this.innerDoors = [];
+    this.switches = [];
     this.stacks = [];
     this.crates = [];
     this.props = [];
@@ -1128,7 +1280,9 @@ export class Scene3D {
       this.cones[i]?.update(w, level, catching);
     });
 
-    for (const d of this.doors) d.update(dog, game.state === 'won', t, dt);
+    for (const d of this.doors) d.update(dog, game.state === 'won', t, dt, level);
+    for (const d of this.innerDoors) d.update(level, dt);
+    for (const s of this.switches) s.update(level, t, dt);
 
     for (const cab of this.cabinets) {
       const { open } = cab.update(dog, dt);
@@ -1276,15 +1430,7 @@ export class Scene3D {
     const obj = group(base);
     obj.scale.setScalar(0.85);
     pottedPlant(obj);
-    for (const [x, y, z, col] of [
-      [0, 1.02, 0, '#ff5fa2'],
-      [-0.2, 0.78, 0.12, '#ffd23f'],
-      [0.2, 0.82, -0.06, '#b77bff'],
-      [0.1, 0.72, 0.22, '#ff5fa2'],
-      [-0.08, 0.75, -0.22, '#ff8a3d'],
-    ] as [number, number, number, string][]) {
-      flower(obj, col, x, y, z, 1.8);
-    }
+    blooms(obj, 1.8);
     const beamMat = new THREE.MeshBasicMaterial({ color: '#fff3a0', transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false });
     const beacon = add(base, cyl(0.3, 0.42, 2.4), beamMat, 0, 1.2, 0);
     beacon.castShadow = beacon.receiveShadow = false;

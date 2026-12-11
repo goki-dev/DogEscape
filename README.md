@@ -17,6 +17,8 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
 - **Box stacks** hide you from the grown-ups. Run into one and it topples over into loose boxes, so it can't hide you any more.
 - **Lasers**: touch a red beam and you're zapped. Lean on a **metal crate** to push it one tile, and push it into the beam to block it.
   Once a crate blocks a laser, the beam holds it there.
+- **Locked doors**: a wooden door in a doorway opens when you step on the **yellow floor button**.
+  A grey **metal exit door** (with a red lamp) opens when you press the **red button on the striped post**.
 - **R** restarts the level, **P** / **Esc** pauses.
 
 ## Levels

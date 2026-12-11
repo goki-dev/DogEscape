@@ -171,9 +171,10 @@ function drawExits(ctx: CanvasRenderingContext2D, level: Level, game: Game): voi
   const groups: { c: number; r: number; n: number }[] = [];
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {
-      if (level.at(c, r) !== 'E' || level.at(c - 1, r) === 'E') continue;
+      const exit = (t: string) => t === 'E' || t === 'F';
+      if (!exit(level.at(c, r)) || exit(level.at(c - 1, r))) continue;
       let n = 1;
-      while (level.at(c + n, r) === 'E') n++;
+      while (exit(level.at(c + n, r))) n++;
       groups.push({ c, r, n });
     }
   }
@@ -182,7 +183,8 @@ function drawExits(ctx: CanvasRenderingContext2D, level: Level, game: Game): voi
     const cx = g.c + g.n / 2;
     const near = Math.hypot(dog.x - cx, dog.y - (g.r + 0.5)) < 2.2 && game.state !== 'caught';
     const won = game.state === 'won';
-    const open = won ? 1 : near ? 0.75 : 0;
+    const locked = level.at(g.c, g.r) === 'F';
+    const open = locked ? 0 : won ? 1 : near ? 0.75 : 0;
 
     // The door stands in the thin wall, a little taller than a tile.
     const bottom = g.r + 0.5 + WALL_HALF + 0.16;
@@ -202,7 +204,7 @@ function drawExits(ctx: CanvasRenderingContext2D, level: Level, game: Game): voi
       const hinge = left ? g.c + 0.06 + i : g.c + i + 0.94;
       const w = 0.88 * (1 - open * 0.8);
       const x = left ? hinge : hinge - w;
-      roundRect(ctx, x, top + 0.02, w, dh, 0.06, C.door, C.ink);
+      roundRect(ctx, x, top + 0.02, w, dh, 0.06, locked ? '#8d9aa8' : C.door, C.ink);
       if (w > 0.3) {
         // Panels and a knob.
         const px = x + w * 0.16;
@@ -256,6 +258,21 @@ function drawFurniture(ctx: CanvasRenderingContext2D, level: Level, game: Game):
         cabinet(ctx, c, r, inside, game.time);
       } else if (t === 'p') pickup(ctx, c, r, game.time);
       else if (t === 'X') boxStack(ctx, c, r);
+      else if (t === 'D') {
+        // A locked wooden door, with the yellow band of its switch.
+        roundRect(ctx, c, r + 0.5 - WALL_HALF - 0.05, 1, WALL_HALF * 2 + 0.1, 0.04, '#b0703a', C.ink);
+        ctx.fillStyle = '#ffc92e';
+        ctx.fillRect(c + 0.05, r + 0.46, 0.9, 0.08);
+      } else if (t === 'K' || t === 'L') {
+        const pressed = t === 'K' ? level.innerOpen : level.exitOpen;
+        if (t === 'K') {
+          ring(ctx, c + 0.5, r + 0.5, 0.36, '#8a5a34', C.ink);
+          ring(ctx, c + 0.5, r + 0.5, 0.24, pressed ? '#3dcc5a' : '#ffc92e', C.ink);
+        } else {
+          roundRect(ctx, c + 0.2, r + 0.2, 0.6, 0.6, 0.06, '#8d9aa8', C.ink);
+          ring(ctx, c + 0.5, r + 0.45, 0.2, pressed ? '#3dcc5a' : '#e82020', C.ink);
+        }
+      }
     }
   }
 }
@@ -590,6 +607,9 @@ function drawDog(ctx: CanvasRenderingContext2D, dog: Dog, time: number): void {
     ctx.stroke();
     ring(ctx, dog.x + 0.42 + wag * 0.3, dog.y - 0.52, 0.06, B.white, C.ink);
     sidePlant(ctx, dog.x, dog.y + 0.02, 1.15, Math.sin(time * 1.5) * 0.04);
+    blossom(ctx, dog.x - 0.15, dog.y - 0.62, 0.08, '#ff5fa2');
+    blossom(ctx, dog.x + 0.16, dog.y - 0.7, 0.08, '#ffd23f');
+    blossom(ctx, dog.x, dog.y - 0.95, 0.08, '#b77bff');
     return;
   }
 
