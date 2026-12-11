@@ -18,6 +18,21 @@ export interface Theme {
 
 const TIMES: TimeOfDay[] = ['morning', 'afternoon', 'evening'];
 
+/**
+ * How the outside looks at each time of day. The house has a roof, so the lights inside never
+ * change: the garden gets its morning, afternoon or evening look by tinting its own colours.
+ */
+const TINT: Record<TimeOfDay, string> = { morning: '#ffffff', afternoon: '#ffe2b8', evening: '#5d6c9c' };
+const GRASS: Record<TimeOfDay, string> = { morning: '#8fcf6b', afternoon: '#a8c45a', evening: '#2f5640' };
+const RAIN_TINT = '#a9b4c0';
+
+/** The lawn's colour for a theme. */
+export function grassColour(theme: Theme): THREE.Color {
+  const c = new THREE.Color(GRASS[theme.time]);
+  if (theme.rain) c.multiply(new THREE.Color(RAIN_TINT));
+  return c;
+}
+
 /** Seeded random numbers, so a level always gets the same garden. */
 function seeded(seed: number): () => number {
   let a = seed >>> 0;
@@ -51,6 +66,7 @@ export class Scenery {
   readonly root: THREE.Group;
   private updaters: Updater[] = [];
   private rand: () => number = Math.random;
+  private tinted: THREE.Material[] = [];
 
   constructor(parent: THREE.Object3D) {
     this.root = group(parent);
@@ -59,6 +75,8 @@ export class Scenery {
   build(level: Level, index: number, theme: Theme): void {
     this.root.clear();
     this.updaters = [];
+    for (const m of this.tinted) m.dispose();
+    this.tinted = [];
     this.rand = seeded(index * 131 + 7);
     const { cols, rows } = level;
     const night = theme.time === 'evening';
@@ -111,16 +129,27 @@ export class Scenery {
     this.flowerBed(cols - pondX, bottom);
     for (let i = 0; i < 4; i++) this.bush(1 + this.rand() * (cols - 2), bottom + 1.3 + this.rand() * 0.4, 0.8);
     for (let x = -3; x < cols + 3; x += 1.1) this.bush(x + this.rand() * 0.3, bottom + 2.3 + this.rand() * 0.3, 0.9);
-    // Bushes on the edges.
-    for (const x of [leftX, rightX]) for (let z = 2.5; z < rows - 1; z += 4 + this.rand() * 2) this.bush(x - 0.2 + this.rand() * 0.4, z, 0.7);
-
-    // Places on the lawn: above the house beside the walkway, or below it.
-    const lawn = (): [number, number] => {
-      if (this.rand() < 0.5) {
-        const x = this.rand() < 0.5 ? doorX - 2 - this.rand() * 4 : doorX + 2 + this.rand() * 4;
-        return [x, top + (this.rand() - 0.5) * 0.8];
+    // The side lawns: bushes, flower clumps and stepping stones.
+    for (const x of [-0.8, cols + 0.8]) {
+      for (let z = 0.6 + this.rand(); z < rows - 0.4; z += 1.1 + this.rand() * 0.9) {
+        const k = this.rand();
+        const px = x - 0.1 + this.rand() * 0.2;
+        if (k < 0.3) this.bush(px, z, 0.6);
+        else if (k < 0.7) this.clump(px, z);
+        else this.stone(px, z);
       }
-      return [0.5 + this.rand() * (cols - 1), bottom + 0.6 + (this.rand() - 0.5) * 0.6];
+    }
+
+    // Places on the lawn: above the house beside the walkway, below it, or on the narrow
+    // lawns either side. The last number is how far it may wander from there.
+    const lawn = (): [number, number, number] => {
+      const k = this.rand();
+      if (k < 0.3) {
+        const x = this.rand() < 0.5 ? doorX - 2 - this.rand() * 4 : doorX + 2 + this.rand() * 4;
+        return [x, top + (this.rand() - 0.5) * 0.8, 1.2];
+      }
+      if (k < 0.55) return [0.5 + this.rand() * (cols - 1), bottom + 0.6 + (this.rand() - 0.5) * 0.6, 1.2];
+      return [this.rand() < 0.5 ? -0.85 : cols + 0.85, 0.8 + this.rand() * (rows - 1.6), 0.25];
     };
     // Who's about depends on the time of day (and nobody flies in the rain).
     if (theme.time === 'morning') {
@@ -132,12 +161,35 @@ export class Scenery {
       for (let i = 0; i < 3; i++) this.bird(...lawn(), true);
       if (!theme.rain) this.flyer(cols, true, 0);
     } else {
-      this.cat(...lawn());
+      const [catX, catZ] = lawn();
+      this.cat(catX, catZ);
       const perch = trees[Math.floor(this.rand() * 2)];
       this.owl(perch[0], perch[1]);
       this.moonOnWater(pond);
     }
     if (theme.rain) this.rain(cols, rows);
+    this.tint(theme);
+  }
+
+  /** Give everything outside its own copy of its materials, tinted for the time of day. */
+  private tint(theme: Theme): void {
+    const tint = new THREE.Color(TINT[theme.time]);
+    if (theme.rain) tint.multiply(new THREE.Color(RAIN_TINT));
+    const copies = new Map<THREE.Material, THREE.Material>();
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const m = mesh.material as THREE.MeshStandardMaterial | undefined;
+      if (!mesh.isMesh || !m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
+      let copy = copies.get(m) as THREE.MeshStandardMaterial | undefined;
+      if (!copy) {
+        copy = m.clone();
+        copy.color.multiply(tint);
+        copy.emissive.multiply(tint);
+        copies.set(m, copy);
+        this.tinted.push(copy);
+      }
+      mesh.material = copy;
+    });
   }
 
   update(t: number, dt: number): void {
@@ -196,9 +248,7 @@ export class Scenery {
     add(g, cyl(0.06, 0.18, 0.12), iron, 0, 2.5, 0);
     if (on) {
       // A warm pool of light on the ground, and a soft glow round the bulb.
-      const light = new THREE.PointLight('#ffcf7a', 7, 7, 1.4);
-      light.position.set(0, 2.2, 0);
-      g.add(light);
+      // (Just a glow, not a real light: real light would shine in through the walls.)
       const halo = add(g, ball(0.42), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.25, depthWrite: false, toneMapped: false }), 0, 2.32, 0);
       halo.castShadow = false;
       const pool = add(g, shape('lampPool', () => new THREE.CircleGeometry(1.6, 40)), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }), 0, 0.02, 0);
@@ -222,6 +272,29 @@ export class Scenery {
     ]) {
       add(g, ball(r), mat(greens[Math.floor(this.rand() * 3)], 0.8), bx, by, bz);
     }
+  }
+
+  /** A little clump of wild flowers. */
+  private clump(x: number, z: number): void {
+    const g = group(this.root, x, 0, z);
+    const cols = ['#ff5fa2', '#ffd23f', '#b77bff', '#ffffff', '#ff8a3d'];
+    const col = cols[Math.floor(this.rand() * cols.length)];
+    add(g, ball(0.16), mat('#4cb85a', 0.85), 0, 0.06, 0).scale.set(1.3, 0.5, 1.3);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + this.rand();
+      const h = 0.15 + this.rand() * 0.12;
+      add(g, cyl(0.012, 0.012, h), mat('#3fa34d', 0.7), Math.cos(a) * 0.12, h / 2, Math.sin(a) * 0.12);
+      add(g, ball(0.06), mat(col, 0.5), Math.cos(a) * 0.12, h + 0.03, Math.sin(a) * 0.12).scale.set(1, 0.6, 1);
+    }
+    noShadow(g);
+  }
+
+  /** A flat stepping stone in the grass. */
+  private stone(x: number, z: number): void {
+    const s = add(this.root, cyl(0.2, 0.22, 0.05), mat(this.rand() < 0.5 ? '#b8c0c8' : '#a3acb5', 0.9), x, 0.02, z);
+    s.scale.set(1 + this.rand() * 0.4, 1, 0.8 + this.rand() * 0.3);
+    s.rotation.y = this.rand() * Math.PI;
+    s.castShadow = false;
   }
 
   private bush(x: number, z: number, size = 1): void {
@@ -266,7 +339,7 @@ export class Scenery {
 
   // --- Creatures ---------------------------------------------------------------------
 
-  private butterfly(x: number, z: number): void {
+  private butterfly(x: number, z: number, spread = 1.2): void {
     const g = group(this.root, x, 0.8, z);
     const col = ['#ff8ad8', '#ffd23f', '#8ad8ff', '#ff9a3d'][Math.floor(this.rand() * 4)];
     const wingMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, side: THREE.DoubleSide });
@@ -282,7 +355,7 @@ export class Scenery {
     this.updaters.push((t) => {
       // Fluttering about a spot in loops.
       const a = t * 0.6 + seed;
-      g.position.set(x + Math.sin(a) * 1.2, 0.8 + Math.sin(t * 2.3 + seed) * 0.3, z + Math.sin(a * 1.7) * 0.9);
+      g.position.set(x + Math.sin(a) * spread, 0.8 + Math.sin(t * 2.3 + seed) * 0.3, z + Math.sin(a * 1.7) * 0.9);
       g.rotation.y = -Math.atan2(Math.cos(a * 1.7) * 1.5, Math.cos(a) * 1.2);
       const flap = Math.sin(t * 18 + seed) * 1.1;
       wings[0].rotation.set(Math.PI / 2 + flap, 0, 0);
@@ -292,7 +365,7 @@ export class Scenery {
     });
   }
 
-  private dragonfly(x: number, z: number): void {
+  private dragonfly(x: number, z: number, spread = 1.2): void {
     const g = group(this.root, x, 1, z);
     const body = add(g, pill(0.025, 0.32), mat('#2fae86', 0.3, 0.3), 0, 0, 0);
     body.rotation.z = Math.PI / 2;
@@ -319,7 +392,7 @@ export class Scenery {
       if (k >= 1.6) {
         k = 0;
         from = g.position.clone();
-        to = new THREE.Vector3(x + (this.rand() - 0.5) * 3, 0.7 + this.rand() * 0.7, z + (this.rand() - 0.5) * 3);
+        to = new THREE.Vector3(x + (this.rand() - 0.5) * spread * 2.5, 0.7 + this.rand() * 0.7, z + (this.rand() - 0.5) * 3);
         g.rotation.y = -Math.atan2(to.z - from.z, to.x - from.x);
       }
       const e = Math.min(1, k * 3);
@@ -330,7 +403,7 @@ export class Scenery {
   }
 
   /** A bird on the lawn, pecking and hopping about. Crows are bigger and black. */
-  private bird(x: number, z: number, crow: boolean): void {
+  private bird(x: number, z: number, spread: number, crow: boolean): void {
     const g = group(this.root, x, 0, z);
     g.scale.setScalar(crow ? 1.5 : 1);
     const bodyCol = crow ? '#1c1c22' : ['#8a5a34', '#4f86ec', '#e8557a'][Math.floor(this.rand() * 3)];
@@ -362,7 +435,7 @@ export class Scenery {
         g.position.x += Math.cos(dir) * dt * 0.5;
         g.position.z += Math.sin(dir) * dt * 0.5;
         // Stay near home.
-        if (Math.hypot(g.position.x - x, g.position.z - z) > 1.5) dir = Math.atan2(z - g.position.z, x - g.position.x);
+        if (Math.abs(g.position.x - x) > spread || Math.abs(g.position.z - z) > 1.5) dir = Math.atan2(z - g.position.z, x - g.position.x);
         g.rotation.y = -dir;
       }
     });

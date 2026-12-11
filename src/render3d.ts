@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { add, ball, block, box, cyl, ease, gold, group, mat, pill, shape, wrapRad } from './kit3d';
 import { isWall, LASER_DIRS, WALL_HALF, type Crate, type Dog, type Game, type Level, type Prop, type Watcher } from './game';
 import type { LevelDef } from './levels';
-import { Scenery, themeFor, type Theme } from './scenery';
+import { grassColour, Scenery, themeFor, type Theme } from './scenery';
 
 const DEG = Math.PI / 180;
 const WALL_H = 0.7;
@@ -974,11 +974,8 @@ export class Scene3D {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
   private readonly sun: THREE.DirectionalLight;
-  private readonly hemi: THREE.HemisphereLight;
-  private readonly indoor: THREE.AmbientLight;
   private readonly grassMat: THREE.MeshStandardMaterial;
   private readonly scenery: Scenery;
-  private sunFrom = new THREE.Vector3(-5, 12, 4);
   private readonly floorMat: THREE.MeshStandardMaterial;
   private world = new THREE.Group();
   private def: LevelDef | null = null;
@@ -1011,10 +1008,7 @@ export class Scene3D {
     r.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene.background = new THREE.Color('#8fcf6b');
-    this.hemi = new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5);
-    // Lights on indoors in the evening, so the rooms stay easy to see.
-    this.indoor = new THREE.AmbientLight('#ffe2b0', 0);
-    this.scene.add(this.hemi, this.indoor);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#b98d5a', 1.5));
     this.sun = new THREE.DirectionalLight('#fff1dc', 2.3);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -1059,26 +1053,11 @@ export class Scene3D {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Light the scene for the time of day: bright morning, golden afternoon, moonlit evening; greyer in the rain. */
+  /** The lawn's colour for the time of day. (The lights never change: the house has a roof.) */
   private applyTheme(theme: Theme): void {
-    const L = {
-      morning: { grass: '#8fcf6b', sky: '#ffffff', ground: '#b98d5a', hemi: 1.5, sun: '#fff1dc', sunI: 2.3, from: [-5, 12, 4], indoor: 0 },
-      afternoon: { grass: '#a3c65c', sky: '#fff0d6', ground: '#b9895a', hemi: 1.35, sun: '#ffcf8a', sunI: 2.5, from: [7, 9, 5], indoor: 0 },
-      evening: { grass: '#3f6a4c', sky: '#8ea6ff', ground: '#3a3050', hemi: 0.8, sun: '#b8ccff', sunI: 1.1, from: [-4, 12, -5], indoor: 0.55 },
-    }[theme.time];
-    const wet = theme.rain ? 0.72 : 1;
-    const grass = new THREE.Color(L.grass);
-    if (theme.rain) grass.lerp(new THREE.Color('#5d7f6a'), 0.4);
+    const grass = grassColour(theme);
     this.grassMat.color.copy(grass);
     this.scene.background = grass.clone();
-    this.hemi.color.set(L.sky);
-    this.hemi.groundColor.set(L.ground);
-    this.hemi.intensity = L.hemi * wet;
-    this.sun.color.set(L.sun);
-    this.sun.intensity = L.sunI * (theme.rain ? 0.55 : 1);
-    this.indoor.intensity = L.indoor + (theme.rain ? 0.2 : 0);
-    this.sunFrom.set(L.from[0], L.from[1], L.from[2]);
-    this.fitKey = ''; // move the sun
   }
 
   /** Screen position of a point `h` tiles above the floor at game position (x, y). */
@@ -1148,7 +1127,7 @@ export class Scene3D {
 
     // Sun shadows cover the level.
     const span = Math.max(level.cols, level.rows) * 0.8;
-    this.sun.position.copy(target).add(this.sunFrom);
+    this.sun.position.set(target.x - 5, 12, target.z + 4);
     this.sun.target.position.copy(target);
     const sc = this.sun.shadow.camera;
     sc.left = sc.bottom = -span;
