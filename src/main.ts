@@ -161,6 +161,7 @@ function toMenu(): void {
 
 function openLevels(from: Screen): void {
   levelsReturn = from;
+  disarmReset();
   const grid = $('level-grid');
   grid.replaceChildren();
   LEVELS.forEach((def, i) => {
@@ -189,6 +190,27 @@ function openLevels(from: Screen): void {
 $('btn-play').addEventListener('click', () => play(unlocked));
 $('btn-levels').addEventListener('click', () => openLevels('menu'));
 $('btn-levels-back').addEventListener('click', () => show(levelsReturn));
+
+// Start over: forget every finished level. Asks for a second tap to make sure.
+const resetBtn = $<HTMLButtonElement>('btn-reset');
+let resetTimer = 0;
+function disarmReset(): void {
+  clearTimeout(resetTimer);
+  resetBtn.classList.remove('armed');
+  resetBtn.textContent = 'Start over from level 1';
+}
+resetBtn.addEventListener('click', () => {
+  if (!resetBtn.classList.contains('armed')) {
+    resetBtn.classList.add('armed');
+    resetBtn.textContent = 'Tap again to start over';
+    resetTimer = window.setTimeout(disarmReset, 3000);
+    return;
+  }
+  disarmReset();
+  unlocked = 0;
+  save('unlocked', '0');
+  openLevels(levelsReturn);
+});
 $('btn-pause').addEventListener('click', pause);
 $('btn-restart').addEventListener('click', () => {
   sound.unlock();

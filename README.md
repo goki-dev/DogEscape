@@ -19,6 +19,8 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
   Once a crate blocks a laser, the beam holds it there.
 - **Locked doors**: a wooden door in a doorway opens when you step on the **yellow floor button**.
   A grey **metal exit door** (with a red lamp) opens when you press the **red button on the striped post**.
+  Once a door is open it stays open, even if you get caught.
+- **Levels → Start over from level 1** forgets your progress (tap it twice).
 - **R** restarts the level, **P** / **Esc** pauses.
 
 ## Levels

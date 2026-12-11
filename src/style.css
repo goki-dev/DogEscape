@@ -267,6 +267,20 @@ a.btn {
   cursor: default;
 }
 
+/* Start over: small and quiet, so it isn't pressed by mistake. Red once it asks to make sure. */
+.btn.reset-btn {
+  min-height: 44px;
+  margin-top: 6px;
+  font-size: 16px;
+}
+
+.btn.reset-btn.armed {
+  color: #fff;
+  background: #ef4b4b;
+  border-color: var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+}
+
 /* --- Screens ------------------------------------------------------------- */
 
 .screen {

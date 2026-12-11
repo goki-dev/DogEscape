@@ -116,20 +116,23 @@ export class Level {
   /** Press a switch on this tile, if there is one. Returns what opened, if anything. */
   press(c: number, r: number): 'inner' | 'exit' | null {
     const t = this.at(c, r);
-    const swap = (from: string, to: string) => {
-      for (const row of this.tiles) for (let i = 0; i < row.length; i++) if (row[i] === from) row[i] = to;
-    };
     if (t === 'K' && !this.innerOpen) {
-      this.innerOpen = true;
-      swap('D', 'd');
+      this.open('inner');
       return 'inner';
     }
     if (t === 'L' && !this.exitOpen) {
-      this.exitOpen = true;
-      swap('F', 'E');
+      this.open('exit');
       return 'exit';
     }
     return null;
+  }
+
+  /** Open the wooden doors, or the metal exit door. */
+  open(which: 'inner' | 'exit'): void {
+    const [from, to] = which === 'inner' ? ['D', 'd'] : ['F', 'E'];
+    for (const row of this.tiles) for (let i = 0; i < row.length; i++) if (row[i] === from) row[i] = to;
+    if (which === 'inner') this.innerOpen = true;
+    else this.exitOpen = true;
   }
 
   /** The solid parts of a tile. */
@@ -487,11 +490,22 @@ export class Game {
   load(index: number, def: LevelDef): void {
     this.levelIndex = Math.max(0, index);
     this.def = def;
-    this.restart();
+    this.keepOpen = { inner: false, exit: false };
+    this.restart(true);
   }
 
-  restart(): void {
+  /** Doors opened by a switch stay open when the level restarts (after being caught, say). */
+  private keepOpen = { inner: false, exit: false };
+
+  /** Start the level again. `fresh`: as if for the first time, with every door shut. */
+  restart(fresh = false): void {
+    if (!fresh) {
+      this.keepOpen.inner ||= this.level.innerOpen;
+      this.keepOpen.exit ||= this.level.exitOpen;
+    }
     this.level = new Level(this.def);
+    if (this.keepOpen.inner) this.level.open('inner');
+    if (this.keepOpen.exit) this.level.open('exit');
     this.dog = new Dog();
     this.dog.x = this.level.start.x;
     this.dog.y = this.level.start.y;
