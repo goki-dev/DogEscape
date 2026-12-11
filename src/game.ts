@@ -418,6 +418,7 @@ export type GameState = 'menu' | 'playing' | 'paused' | 'caught' | 'won';
 export class Game {
   state: GameState = 'menu';
   levelIndex = 0;
+  def: LevelDef = LEVELS[0];
   level = new Level(LEVELS[0]);
   dog = new Dog();
   watchers: Watcher[] = [];
@@ -442,17 +443,15 @@ export class Game {
     private readonly events: { won: () => void; caught: () => void; restarted: () => void },
   ) {}
 
-  get levelCount(): number {
-    return LEVELS.length;
-  }
-
-  load(index: number): void {
-    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+  /** Play level number `index` (0-based), which is `def`. */
+  load(index: number, def: LevelDef): void {
+    this.levelIndex = Math.max(0, index);
+    this.def = def;
     this.restart();
   }
 
   restart(): void {
-    this.level = new Level(LEVELS[this.levelIndex]);
+    this.level = new Level(this.def);
     this.dog = new Dog();
     this.dog.x = this.level.start.x;
     this.dog.y = this.level.start.y;

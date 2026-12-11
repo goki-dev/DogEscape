@@ -308,17 +308,25 @@ function drawProp(ctx: CanvasRenderingContext2D, p: Prop): void {
 
 function drawLasers(ctx: CanvasRenderingContext2D, level: Level, game: Game): void {
   const flash = game.state === 'caught' && game.zapped && Math.sin(game.time * 40) > 0;
+  // Breathing: the glow swells and fades about once a second.
+  const breath = 0.5 + 0.5 * Math.sin(game.time * Math.PI * 2 * 1.1);
   for (const b of level.beams()) {
-    ctx.strokeStyle = 'rgba(255, 60, 60, 0.35)';
-    ctx.lineWidth = 0.18;
+    ctx.strokeStyle = `rgba(255, 40, 40, ${0.15 + 0.3 * breath})`;
+    ctx.lineWidth = 0.14 + 0.22 * breath;
     ctx.beginPath();
     line(ctx, b.x0, b.y0, b.x1, b.y1);
     ctx.stroke();
-    ctx.strokeStyle = flash ? '#ffffff' : '#ff2a2a';
-    ctx.lineWidth = 0.06;
+    ctx.strokeStyle = flash ? '#ffffff' : breath > 0.7 ? '#ff8a7a' : '#ff2a2a';
+    ctx.lineWidth = 0.05 + 0.04 * breath;
     ctx.beginPath();
     line(ctx, b.x0, b.y0, b.x1, b.y1);
     ctx.stroke();
+    // Pulses of energy racing along it.
+    const len = Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
+    for (let k = 0; k < 3; k++) {
+      const d = (game.time * 3.2 + (k * len) / 3) % len;
+      ring(ctx, b.x0 + ((b.x1 - b.x0) * d) / len, b.y0 + ((b.y1 - b.y0) * d) / len, 0.05 + 0.03 * breath, '#fff0e0');
+    }
   }
   for (let r = 0; r < level.rows; r++) {
     for (let c = 0; c < level.cols; c++) {

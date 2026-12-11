@@ -728,63 +728,116 @@ class CrateModel {
 
 const BEAM_H = 0.34; // height of the laser beams: right where a dog's nose is
 
-/** A laser emitter in a wall, pointing along dir. */
-function emitter(parent: THREE.Object3D, c: number, r: number, dir: [number, number]): void {
+/** Laser materials, shared so one update makes every beam and lens breathe together. */
+const LASER = {
+  core: new THREE.MeshBasicMaterial({ color: '#ff2020', toneMapped: false }),
+  halo: new THREE.MeshBasicMaterial({ color: '#ff3a3a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }),
+  outer: new THREE.MeshBasicMaterial({ color: '#ff1010', transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false }),
+  floor: new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }),
+  lens: new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }),
+  pulse: new THREE.MeshBasicMaterial({ color: '#fff0e0', toneMapped: false }),
+};
+const RED = new THREE.Color('#ff1a1a');
+const HOT = new THREE.Color('#ffb09a');
+const WHITE = new THREE.Color('#ffffff');
+
+/** A laser emitter in a wall, pointing along dir, with a glowing lens. */
+function emitter(parent: THREE.Object3D, c: number, r: number, dir: [number, number]): THREE.Mesh {
   const g = group(parent, c + 0.5 + dir[0] * WALL_HALF, 0, r + 0.5 + dir[1] * WALL_HALF);
   g.rotation.y = -Math.atan2(dir[1], dir[0]);
   add(g, box(0.16, 0.42, 0.44, 0.04), mat('#4a5566', 0.4, 0.5), 0.02, BEAM_H, 0);
-  add(g, box(0.06, 0.12, 0.3, 0.02), mat('#ffcf4a', 0.5), 0.08, BEAM_H + 0.15, 0);
-  const lens = add(g, ball(0.08), new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }), 0.1, BEAM_H, 0);
+  // Yellow-and-black warning stripes on top.
+  for (let i = 0; i < 4; i++) add(g, block(0.06, 0.1, 0.1), mat(i % 2 ? '#2a2a2a' : '#ffcf4a', 0.5), 0.08, BEAM_H + 0.16, -0.15 + i * 0.1);
+  const lens = add(g, ball(0.08), LASER.lens, 0.1, BEAM_H, 0);
   lens.castShadow = false;
+  const glow = new THREE.Mesh(ball(0.16), LASER.halo);
+  glow.renderOrder = 2;
+  lens.add(glow);
+  return lens;
 }
 
-/** The glowing laser beams, rebuilt from the level every frame (crates move them). */
+type BeamParts = { beam: THREE.Mesh; glow: THREE.Mesh; outer: THREE.Mesh; spark: THREE.Mesh; floor: THREE.Mesh; pulses: THREE.Mesh[] };
+
+/**
+ * The laser beams, rebuilt from the level every frame (crates move them). They breathe:
+ * swelling brighter and thicker, then dimming, with bright pulses of energy running
+ * along them, so it's plain they're dangerous.
+ */
 class Beams {
   readonly root: THREE.Group;
-  private readonly pool: { beam: THREE.Mesh; glow: THREE.Mesh; spark: THREE.Mesh; floor: THREE.Mesh }[] = [];
-  private readonly core = new THREE.MeshBasicMaterial({ color: '#ff3030', toneMapped: false });
-  private readonly halo = new THREE.MeshBasicMaterial({ color: '#ff5050', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
-  private readonly line = new THREE.MeshBasicMaterial({ color: '#ff2a2a', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false });
+  private readonly pool: BeamParts[] = [];
+  private readonly lenses: THREE.Mesh[] = [];
 
   constructor(parent: THREE.Object3D) {
     this.root = group(parent);
   }
 
+  /** The emitters' lenses for this level, to pulse with the beams. */
+  setLenses(lenses: THREE.Mesh[]): void {
+    this.lenses.length = 0;
+    this.lenses.push(...lenses);
+  }
+
   update(level: Level, zapped: boolean, t: number): void {
     const beams = level.beams();
     while (this.pool.length < beams.length) {
-      const beam = new THREE.Mesh(cyl(0.025, 0.025, 1), this.core);
-      const glow = new THREE.Mesh(cyl(0.07, 0.07, 1), this.halo);
-      const spark = new THREE.Mesh(ball(0.08), this.halo);
-      const floor = new THREE.Mesh(block(1, 0.005, 0.1), this.line);
-      glow.renderOrder = spark.renderOrder = floor.renderOrder = 2;
-      this.root.add(beam, glow, spark, floor);
-      this.pool.push({ beam, glow, spark, floor });
+      const beam = new THREE.Mesh(cyl(0.025, 0.025, 1), LASER.core);
+      const glow = new THREE.Mesh(cyl(0.065, 0.065, 1), LASER.halo);
+      const outer = new THREE.Mesh(cyl(0.14, 0.14, 1), LASER.outer);
+      const spark = new THREE.Mesh(ball(0.09), LASER.halo);
+      const floor = new THREE.Mesh(block(1, 0.005, 0.12), LASER.floor);
+      const pulses = Array.from({ length: 3 }, () => new THREE.Mesh(ball(0.045), LASER.pulse));
+      for (const m of [glow, outer, spark, floor]) m.renderOrder = 2;
+      this.root.add(beam, glow, outer, spark, floor, ...pulses);
+      this.pool.push({ beam, glow, outer, spark, floor, pulses });
     }
+
+    // Breathing: about one slow breath a second, with a quick flicker on top.
+    const breath = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 1.1);
+    const flicker = 1 + Math.sin(t * 53) * 0.06;
+    const flash = zapped && Math.sin(t * 40) > 0;
+
     this.pool.forEach((p, i) => {
       const b = beams[i];
-      for (const m of Object.values(p)) m.visible = !!b;
+      p.beam.visible = p.glow.visible = p.outer.visible = p.spark.visible = p.floor.visible = !!b;
+      for (const m of p.pulses) m.visible = !!b;
       if (!b) return;
       const len = Math.hypot(b.x1 - b.x0, b.y1 - b.y0);
+      const ux = (b.x1 - b.x0) / (len || 1);
+      const uz = (b.y1 - b.y0) / (len || 1);
       const mx = (b.x0 + b.x1) / 2;
       const mz = (b.y0 + b.y1) / 2;
-      const yaw = -Math.atan2(b.y1 - b.y0, b.x1 - b.x0);
-      for (const m of [p.beam, p.glow]) {
+      const yaw = -Math.atan2(uz, ux);
+      const widths: [THREE.Mesh, number][] = [
+        [p.beam, (0.8 + 0.9 * breath) * flicker],
+        [p.glow, 1 + 1.6 * breath],
+        [p.outer, 0.8 + 1.4 * breath],
+      ];
+      for (const [m, w] of widths) {
         m.position.set(mx, BEAM_H, mz);
         m.rotation.set(0, yaw, Math.PI / 2);
-        m.scale.set(1, len, 1);
+        m.scale.set(w, len, w);
       }
-      // A red line on the floor under each beam, so it's easy to see from above.
+      // A glowing strip on the floor under each beam, so it's easy to see from above.
       p.floor.position.set(mx, 0.03, mz);
       p.floor.rotation.set(0, yaw, 0);
-      p.floor.scale.set(len, 1, 1);
+      p.floor.scale.set(len, 1, 1 + 2.5 * breath);
       p.spark.position.set(b.x1, BEAM_H, b.y1);
-      p.spark.scale.setScalar(1 + Math.sin(t * 30 + i) * 0.3);
+      p.spark.scale.setScalar((1 + breath * 0.9) * (1 + Math.sin(t * 31 + i) * 0.25));
+      // Bright pulses of energy racing from the emitter to the end.
+      p.pulses.forEach((m, k) => {
+        const d = ((t * 3.2 + (k * len) / 3 + i * 0.7) % len + len) % len;
+        m.position.set(b.x0 + ux * d, BEAM_H, b.y0 + uz * d);
+        m.scale.setScalar(0.8 + breath * 0.7);
+      });
     });
-    // Shimmer, and flash white when the dog gets zapped.
-    const flash = zapped && Math.sin(t * 40) > 0;
-    this.core.color.set(flash ? '#ffffff' : '#ff3030');
-    this.halo.opacity = 0.3 + Math.sin(t * 17) * 0.08 + (zapped ? 0.3 : 0);
+
+    LASER.core.color.copy(flash ? WHITE : RED).lerp(HOT, flash ? 0 : breath * 0.55);
+    LASER.halo.opacity = (0.15 + 0.35 * breath) * (zapped ? 1.8 : 1);
+    LASER.outer.opacity = 0.05 + 0.13 * breath;
+    LASER.floor.opacity = 0.18 + 0.32 * breath;
+    LASER.lens.color.copy(RED).lerp(HOT, breath);
+    for (const l of this.lenses) l.scale.setScalar(0.9 + breath * 0.5);
   }
 }
 
@@ -881,7 +934,7 @@ export class Scene3D {
 
   /** Point the camera so the whole level fits the free part of the screen. */
   private fit(level: Level, f: Frame): void {
-    const key = `${level.def.name}/${f.width}/${f.height}/${f.top}/${f.bottom}/${f.side}`;
+    const key = `${level.def.name}/${level.cols}x${level.rows}/${f.width}/${f.height}/${f.top}/${f.bottom}/${f.side}`;
     if (key === this.fitKey) return;
     this.fitKey = key;
 
@@ -997,6 +1050,7 @@ export class Scene3D {
     }
 
     // Furniture.
+    const lenses: THREE.Mesh[] = [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const t = level.at(c, r);
@@ -1008,9 +1062,10 @@ export class Scene3D {
         else if (t === 'r') this.rug(c, r);
         else if (t === 'p') this.pickup(c, r);
         else if (t === 'X') this.stack(c, r);
-        else if (LASER_DIRS[t]) emitter(w, c, r, LASER_DIRS[t]);
+        else if (LASER_DIRS[t]) lenses.push(emitter(w, c, r, LASER_DIRS[t]));
       }
     }
+    this.beams.setLenses(lenses);
   }
 
   /** Back to the start of the level (also after being caught). */

@@ -1,7 +1,8 @@
 import './style.css';
 import { Sound } from './audio';
 import { Game } from './game';
-import { LEVELS } from './levels';
+import { LEVELS, type LevelDef } from './levels';
+import { levelDef, levelReady, rememberLevel } from './levelgen';
 import { drawOverlay } from './overlay';
 import { render, type View } from './render';
 import { Scene3D } from './render3d';
@@ -38,7 +39,23 @@ try {
 const sound = new Sound();
 sound.muted = load('muted') === '1';
 /** Highest level the player may pick (0-based). */
-let unlocked = Math.min(LEVELS.length - 1, Number(load('unlocked')) || 0);
+let unlocked = Math.max(0, Number(load('unlocked')) || 0);
+
+// Endless levels (after the hand-made ones) are made in a background worker, one level ahead.
+const asked = new Set<number>();
+let worker: Worker | null = null;
+try {
+  worker = new Worker(new URL('./genworker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = (e: MessageEvent<{ index: number; def: LevelDef }>) => rememberLevel(e.data.index, e.data.def);
+} catch {
+  // No workers: levels are made when they're needed instead.
+}
+function prepare(index: number): void {
+  if (!worker || levelReady(index) || asked.has(index)) return;
+  asked.add(index);
+  worker.postMessage(index);
+}
+prepare(unlocked);
 
 const game = new Game(sound, { won: onWon, caught: onCaught, restarted: onRestarted });
 if (import.meta.env.DEV) Object.assign(window, { game }); // for console debugging
@@ -58,12 +75,13 @@ function show(name: Screen | null): void {
 
 function play(index: number): void {
   sound.unlock();
-  game.load(index);
+  game.load(index, levelDef(index));
   show(null);
+  prepare(index + 1);
 }
 
 function onRestarted(): void {
-  const def = LEVELS[game.levelIndex];
+  const def = game.def;
   $('level-num').textContent = `Level ${game.levelIndex + 1}`;
   $('level-title').textContent = def.name;
   const hint = $('hint');
@@ -84,13 +102,15 @@ function onCaught(): void {
 
 function onWon(): void {
   const last = game.levelIndex === LEVELS.length - 1;
-  if (game.levelIndex + 1 > unlocked && !last) {
+  if (game.levelIndex + 1 > unlocked) {
     unlocked = game.levelIndex + 1;
     save('unlocked', String(unlocked));
   }
   $('won-title').textContent = last ? 'You made it to the park!' : 'Good dog!';
-  $('won-detail').textContent = last ? 'Every level done. What a sneaky pup.' : `Level ${game.levelIndex + 1} done.`;
-  $('btn-next').textContent = last ? 'Play again' : 'Next level';
+  $('won-detail').textContent = last
+    ? `All ${LEVELS.length} levels done! Now the surprise houses begin: a new one every time.`
+    : `Level ${game.levelIndex + 1} done.`;
+  $('btn-next').textContent = last ? 'Keep going' : 'Next level';
   stopStick();
   setTimeout(() => {
     if (game.state === 'won') show('won');
@@ -128,6 +148,16 @@ function openLevels(from: Screen): void {
     else b.setAttribute('aria-label', `Level ${i + 1} (locked)`);
     grid.appendChild(b);
   });
+  // Past the hand-made levels: carry on with the endless surprise houses.
+  if (unlocked >= LEVELS.length) {
+    const b = document.createElement('button');
+    b.className = 'level-btn endless';
+    b.textContent = `∞ ${unlocked + 1}`;
+    b.title = 'Endless surprise houses';
+    b.setAttribute('aria-label', `Endless, level ${unlocked + 1}`);
+    b.addEventListener('click', () => play(unlocked));
+    grid.appendChild(b);
+  }
   show('levels');
 }
 
@@ -142,7 +172,7 @@ $('btn-restart').addEventListener('click', () => {
 $('btn-resume').addEventListener('click', resume);
 $('btn-pause-levels').addEventListener('click', () => openLevels('pause'));
 $('btn-quit').addEventListener('click', toMenu);
-$('btn-next').addEventListener('click', () => play(game.levelIndex === LEVELS.length - 1 ? 0 : game.levelIndex + 1));
+$('btn-next').addEventListener('click', () => play(game.levelIndex + 1));
 $('btn-won-levels').addEventListener('click', () => openLevels('won'));
 
 const soundBtn = $('btn-sound');
@@ -345,5 +375,5 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 // Dev shortcut: ?level=3 jumps straight into level 3.
 if (import.meta.env.DEV) {
   const n = Number(new URLSearchParams(location.search).get('level'));
-  if (n >= 1 && n <= LEVELS.length) play(n - 1);
+  if (n >= 1) play(n - 1);
 }

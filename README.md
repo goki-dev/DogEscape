@@ -21,13 +21,20 @@ TypeScript and Three.js (a 3D toy-style view, with the old flat 2D view as a fal
 
 ## Levels
 
-Levels live in [src/levels.ts](src/levels.ts): a tile map plus a list of watchers. The legend is at the top of that file.
+There are 20 hand-made levels, easiest first, in [src/levels.ts](src/levels.ts): a tile map plus a list of watchers.
+The legend is at the top of that file.
 Watchers can stand still, look around, spin, or walk back and forth along a path.
 Add `SHOW=12` to `npm run check` to print a winning route for level 12.
 
 `npm run check` proves every level can be beaten (crate pushes, toppled box stacks and lasers included). It searches through space and time against the
 real watcher code, and says which levels need the plant disguise. It also checks that standing
 still on the start spot is always safe, so players have time to look around and plan.
+The solver itself is [src/solver.ts](src/solver.ts).
+
+After level 20 the levels never end: each one is a random house from [src/levelgen.ts](src/levelgen.ts),
+with watchers, lasers and box stacks picked at random, getting bigger and trickier as you go.
+The same level number always makes the same house. Before a house is played, the game runs the solver on it,
+so every one can be beaten. The next house is made in a background worker while you play the current one.
 
 ## Develop
 
