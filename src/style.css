@@ -91,6 +91,15 @@ button {
   font-size: 36px;
 }
 
+/* Links styled as buttons: back to the Kurun games page. */
+a.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: inherit;
+}
+
 .btn.ghost {
   border-color: transparent;
   background: transparent;
